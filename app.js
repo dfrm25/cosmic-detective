@@ -140,17 +140,21 @@
   async function load() {
     let json = null;
     for (const url of DATA_URLS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
       try {
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
         if (!res.ok) throw new Error(String(res.status));
         json = await res.json();
         break;
       } catch {
         json = null;
+      } finally {
+        clearTimeout(timer);
       }
     }
     if (!json || !Array.isArray(json.items) || !json.items.length) {
-      $("#scanStatus").textContent = "No scan is available yet.";
+      $("#scanStatus").textContent = "No scan is available yet. Close this tab and open the page again.";
       return;
     }
     data = json;

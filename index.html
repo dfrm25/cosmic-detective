@@ -7,7 +7,7 @@
   <meta name="description" content="Cosmic Detective TNS Hunter: recent Rubin and ZTF supernova-candidate alerts, cross-matched against the public Transient Name Server catalog.">
   <title>Cosmic Detective — TNS Hunter</title>
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=hunter1">
 </head>
 <body>
   <header class="top">
@@ -95,6 +95,14 @@
     </article>
   </template>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=hunter1" defer></script>
+  <script>
+    setTimeout(function () {
+      var status = document.getElementById("scanStatus");
+      if (status && status.textContent.indexOf("Loading the latest scan") === 0) {
+        status.textContent = "The scan did not load. Close this tab and open the page again.";
+      }
+    }, 8000);
+  </script>
 </body>
 </html>
