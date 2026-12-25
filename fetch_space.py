@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
 """Cosmic Detective data engine.
 
-Pulls a small batch of recent, high-confidence Vera C. Rubin Observatory (LSST)
-alerts from the free, keyless ALeRCE multi-survey API, saves their
-NEW / OLD / WHAT-CHANGED cutouts as kid-readable PNGs in ./assets/stamps/, and
-writes ./discoveries.json for the static web app.
+Pulls recent, high-confidence supernova-candidate alerts from the free, keyless
+ALeRCE APIs for Vera C. Rubin Observatory (LSST) and, when reachable, ZTF.
+Saves contrast-stretched NEW / OLD / DIFFERENCE cutouts in ./assets/stamps/,
+cross-matches each candidate against the public TNS staged catalog, and writes
+./discoveries.json for the static web app.
 
-If the broker is unreachable or returns nothing usable, the last good
+If the brokers are unreachable or return nothing usable, the last good
 discoveries.json and stamps are left untouched.
 """
 
 from __future__ import annotations
 
+import csv
 import gzip
+import io
 import json
 import math
-import os
+import re
 import shutil
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -43,9 +47,14 @@ STAMP_URL = f"{API}/stamps_api/stamp"
 # LSST objects are served by the LSST explorer. alerce.online is the ZTF explorer
 # and does not open these numeric Rubin object IDs.
 EXPLORER_URL = "https://lsst.alerce.online/object/{oid}?survey=lsst"
-TNS_SEARCH_API = "https://www.wis-tns.org/api/get/search"
+ZTF_OBJECTS_URL = "https://api.alerce.online/ztf/v1/objects/"
+ZTF_DETECTIONS_URL = "https://api.alerce.online/ztf/v1/objects/{oid}/detections"
+ZTF_STAMP_URL = "https://avro.alerce.online/get_stamp"
+ZTF_EXPLORER_URL = "https://alerce.online/object/{oid}"
 TNS_SEARCH_PAGE = "https://www.wis-tns.org/search"
-TNS_RADIUS_ARCSEC = 5
+TNS_CSV_BASE = "https://www.wis-tns.org/sites/default/files/tns_public_objects/"
+TNS_GUEST_UA = 'tns_marker{"tns_id":0,"type":"guest","name":"Cosmic Detective"}'
+TNS_RADIUS_ARCSEC = 10
 # LSST alert fluxes are in nanojansky. Verified against the ALeRCE LSST explorer.
 AB_ZEROPOINT_NJY = 31.4
 
@@ -58,10 +67,11 @@ SOURCE_SURVEY = "Vera C. Rubin Observatory - Legacy Survey of Space and Time (LS
 
 MIN_PROBABILITY = 0.7
 MAX_AGE_DAYS = 3.0
+MAX_DISCOVERY_AGE_DAYS = 14.0
 TARGET_TOTAL = 12
-# (broker class, how many we want). Supernova candidates lead; leftovers are
-# back-filled with more supernova candidates.
-CLASS_PLAN = [("SN", 8), ("asteroid", 2), ("VS", 2)]
+LSST_TARGET = 8
+ZTF_TARGET = 4
+ZTF_FID = {1: "g", 2: "r", 3: "i"}
 
 STAMP_TYPES = {"new": "cutoutScience", "old": "cutoutTemplate", "diff": "cutoutDifference"}
 UPSCALE = 8
@@ -70,52 +80,7 @@ HTTP_TIMEOUT = 45
 HTTP_RETRIES = 3
 POLITE_DELAY_S = 0.25
 
-RARITY_RULES = [
-    {"rarity": "Ultra-Rare", "rule": "Seen on more than one night, looks like an exploding star, and not already listed on the Transient Name Server."},
-    {"rarity": "Rare", "rule": "Looks like an exploding star, and not already listed on the Transient Name Server."},
-    {"rarity": "Common", "rule": "A blinking star, a moving space rock, a galaxy core, or something already reported."},
-]
-
-CLASS_LABELS = {
-    "SN": "Exploding Star? (Supernova)",
-    "AGN": "Hungry Black Hole?",
-    "VS": "Blinking Star",
-    "asteroid": "Moving Space Rock",
-}
-
-CLASS_INFO = {
-    "SN": {
-        "object_type": "Supernova Candidate",
-        "summaries": [
-            "A brand-new speck of light popped up in a faraway galaxy - it might be a giant star that just exploded!",
-            "Something got much brighter here since the old picture - it could be a star blowing up in a supernova!",
-            "Look closely: a new dot of light appeared that wasn't there before - maybe a far-away star going BOOM!",
-        ],
-    },
-    "asteroid": {
-        "object_type": "Moving Space Rock Candidate",
-        "summaries": [
-            "A dot showed up that isn't in the old picture - it might be an asteroid zooming through our Solar System!",
-            "This little light wasn't here before - it could be a space rock passing by on its trip around the Sun!",
-        ],
-    },
-    "VS": {
-        "object_type": "Twinkling Star Candidate",
-        "summaries": [
-            "This star changed its brightness between pictures - it might be a star that pulses or flickers on its own!",
-            "Compare the star in the middle: it looks brighter or dimmer than before - maybe a variable star!",
-        ],
-    },
-    "AGN": {
-        "object_type": "Hungry Black Hole Candidate",
-        "summaries": [
-            "The center of a galaxy changed brightness - a giant black hole there might be gobbling up gas!",
-        ],
-    },
-}
-
-BAND_NAMES = {"u": "ultraviolet (u)", "g": "green (g)", "r": "red (r)",
-              "i": "near-infrared (i)", "z": "infrared (z)", "y": "infrared (y)"}
+BAND_NAMES = {"u": "u", "g": "g", "r": "r", "i": "i", "z": "z", "y": "y"}
 
 
 def log(msg: str) -> None:
@@ -167,6 +132,33 @@ def pick_classifier() -> tuple[str, str]:
     return best["classifier_name"], best.get("classifier_version", "unknown")
 
 
+def now_mjd() -> float:
+    return datetime.now(timezone.utc).timestamp() / 86400.0 + 40587.0
+
+
+def discovery_is_fresh(obj: dict, current_mjd: float) -> bool:
+    try:
+        first = float(obj["firstmjd"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return current_mjd - first <= MAX_DISCOVERY_AGE_DAYS
+
+
+def rank_candidates(items: list[dict]) -> list[dict]:
+    """Prefer new multi-detection candidates, newest first discovery first."""
+    current = now_mjd()
+    fresh = [i for i in items if discovery_is_fresh(i, current)]
+    return sorted(
+        fresh,
+        key=lambda i: (
+            int(i.get("n_det") or i.get("ndet") or 0) >= 2,
+            float(i.get("firstmjd") or 0),
+            float(i.get("probability") or 0),
+        ),
+        reverse=True,
+    )
+
+
 def list_candidates(classifier: str, class_name: str) -> list[dict]:
     params = {
         "survey": SURVEY,
@@ -183,11 +175,7 @@ def list_candidates(classifier: str, class_name: str) -> list[dict]:
         return []
     newest = max(i["lastmjd"] for i in items)
     recent = [i for i in items if newest - i["lastmjd"] <= MAX_AGE_DAYS]
-    # Supernova candidates seen on more than one night are the ones kids can
-    # actually follow up, so they are tried before single-night blinks.
-    if class_name == "SN":
-        return sorted(recent, key=lambda i: (i.get("n_det", 0) >= 2, i["probability"]), reverse=True)
-    return sorted(recent, key=lambda i: i["probability"], reverse=True)
+    return rank_candidates(recent)
 
 
 def best_detection(oid: str, class_name: str) -> dict | None:
@@ -323,105 +311,168 @@ def flux_to_mag(flux) -> float | None:
     return round(AB_ZEROPOINT_NJY - 2.5 * math.log10(value), 2)
 
 
-def sexagesimal(deg: float, hours: bool) -> str:
-    sign = "-" if deg < 0 else "+"
-    value = abs(deg) / 15.0 if hours else abs(deg)
-    whole = int(value)
-    minutes_f = (value - whole) * 60
+def ra_hms(deg: float) -> str:
+    hours = (deg % 360.0) / 15.0
+    whole = int(hours)
+    minutes_f = (hours - whole) * 60.0
     minutes = int(minutes_f)
-    seconds = (minutes_f - minutes) * 60
-    if hours:
-        return f"{whole:02d}h {minutes:02d}m {seconds:04.1f}s"
-    return f"{sign}{whole:02d}d {minutes:02d}m {seconds:04.1f}s"
+    seconds = (minutes_f - minutes) * 60.0
+    if seconds >= 59.9995:
+        seconds = 0.0
+        minutes += 1
+    if minutes >= 60:
+        minutes = 0
+        whole = (whole + 1) % 24
+    return f"{whole:02d}:{minutes:02d}:{seconds:06.3f}"
+
+
+def dec_dms(deg: float) -> str:
+    sign = "+" if deg >= 0 else "-"
+    value = abs(deg)
+    whole = int(value)
+    minutes_f = (value - whole) * 60.0
+    minutes = int(minutes_f)
+    seconds = (minutes_f - minutes) * 60.0
+    if seconds >= 59.995:
+        seconds = 0.0
+        minutes += 1
+    if minutes >= 60:
+        minutes = 0
+        whole += 1
+    return f"{sign}{whole:02d}:{minutes:02d}:{seconds:05.2f}"
 
 
 def tns_search_url(ra: float, dec: float) -> str:
     query = urlencode({
-        "ra": f"{ra:.5f}",
-        "decl": f"{dec:.5f}",
+        "ra": f"{ra:.6f}",
+        "decl": f"{dec:.6f}",
         "radius": str(TNS_RADIUS_ARCSEC),
         "coords_unit": "arcsec",
     })
     return f"{TNS_SEARCH_PAGE}?{query}"
 
 
-def tns_credentials() -> dict | None:
-    key = (os.environ.get("TNS_API_KEY") or "").strip()
-    name = (os.environ.get("TNS_BOT_NAME") or "").strip()
-    bot_id = (os.environ.get("TNS_BOT_ID") or "").strip()
-    if key and name and bot_id:
-        return {"api_key": key, "bot_name": name, "bot_id": bot_id}
+def separation_arcsec(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
+    ra1r, dec1r, ra2r, dec2r = map(math.radians, (ra1, dec1, ra2, dec2))
+    dra = ra2r - ra1r
+    ddec = dec2r - dec1r
+    hav = math.sin(ddec / 2) ** 2 + math.cos(dec1r) * math.cos(dec2r) * math.sin(dra / 2) ** 2
+    return math.degrees(2 * math.asin(min(1.0, math.sqrt(hav)))) * 3600.0
+
+
+def tns_download(name: str) -> bytes:
+    last_exc: Exception | None = None
+    for attempt in range(1, HTTP_RETRIES + 1):
+        try:
+            resp = session.get(
+                TNS_CSV_BASE + name,
+                headers={"User-Agent": TNS_GUEST_UA},
+                timeout=HTTP_TIMEOUT,
+            )
+            if resp.status_code == 200 and resp.content[:2] == b"PK":
+                return resp.content
+            last_exc = UpstreamError(f"HTTP {resp.status_code} for {name}")
+        except requests.RequestException as exc:
+            last_exc = exc
+        time.sleep(2 * attempt)
+    raise UpstreamError(f"TNS catalog download failed for {name}: {last_exc}")
+
+
+def parse_tns_csv(blob: bytes) -> tuple[str, list[dict]]:
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        raw = archive.read(archive.namelist()[0]).decode("utf-8", "replace")
+    lines = raw.splitlines()
+    if len(lines) < 2:
+        return lines[0] if lines else "", []
+    stamp = lines[0].strip().strip('"')
+    rows = list(csv.DictReader(lines[1:]))
+    return stamp, rows
+
+
+def catalog_time(stamp: str) -> datetime | None:
+    text = stamp.split(" - ")[-1].strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
     return None
 
 
-def check_tns(ra: float, dec: float, creds: dict | None) -> dict:
-    """Cone-search TNS when bot credentials exist. Never raises."""
+def load_tns_catalog() -> tuple[list[dict], str]:
+    """Download the public TNS CSV plus hourly deltas newer than that snapshot."""
+    stamp, rows = parse_tns_csv(tns_download("tns_public_objects.csv.zip"))
+    by_id = {row.get("objid") or f"{row.get('name_prefix')} {row.get('name')}": row for row in rows}
+    snapshot = catalog_time(stamp)
+    now = datetime.now(timezone.utc)
+    # Hourly files overwrite on a 24-hour cycle, so keep only windows that end
+    # after the daily snapshot and are not left over from yesterday.
+    for hour in range(24):
+        name = f"tns_public_objects_{hour:02d}.csv.zip"
+        try:
+            delta_stamp, delta_rows = parse_tns_csv(tns_download(name))
+        except UpstreamError as exc:
+            log(f"TNS hourly delta {name} unavailable ({exc})")
+            continue
+        end = catalog_time(delta_stamp)
+        if snapshot and end and end <= snapshot:
+            continue
+        if end and now - end > timedelta(hours=26):
+            continue
+        for row in delta_rows:
+            key = row.get("objid") or f"{row.get('name_prefix')} {row.get('name')}"
+            by_id[key] = row
+    catalog = []
+    for row in by_id.values():
+        try:
+            catalog.append({
+                "name": f"{(row.get('name_prefix') or '').strip()} {(row.get('name') or '').strip()}".strip(),
+                "ra": float(row["ra"]),
+                "dec": float(row["declination"]),
+                "internal_names": row.get("internal_names") or "",
+            })
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not catalog:
+        raise UpstreamError("TNS catalog contained no usable coordinates")
+    log(f"TNS catalog loaded: {len(catalog)} public objects (snapshot {stamp})")
+    return catalog, stamp
+
+
+def match_tns(ra: float, dec: float, catalog: list[dict] | None, oid: str | None = None) -> dict:
     result = {
-        "tns_status": "unchecked",
+        "tns_status": "check_manually",
         "tns_name": None,
         "tns_search_url": tns_search_url(ra, dec),
+        "tns_sep_arcsec": None,
     }
-    if not creds:
+    if catalog is None:
         return result
-    marker = json.dumps({"tns_id": creds["bot_id"], "type": "bot", "name": creds["bot_name"]}, separators=(",", ":"))
-    payload = urlencode({
-        "api_key": creds["api_key"],
-        "data": json.dumps({
-            "ra": f"{ra:.6f}",
-            "dec": f"{dec:.6f}",
-            "radius": str(TNS_RADIUS_ARCSEC),
-            "units": "arcsec",
-        }),
-    }).encode()
-    req = urllib_request(payload, marker)
-    try:
-        with req as resp:
-            body = json.loads(resp.read().decode())
-    except Exception as exc:  # network, HTTP, or bad JSON: leave the manual link
-        log(f"  TNS check skipped: {exc}")
-        return result
-    rows = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(rows, list):
-        log("  TNS check skipped: unexpected reply")
-        return result
-    if not rows:
-        result["tns_status"] = "no_match"
-        return result
-    first = rows[0] if isinstance(rows[0], dict) else {}
-    prefix = str(first.get("prefix") or "").strip()
-    name = str(first.get("objname") or "").strip()
-    result["tns_status"] = "known"
-    result["tns_name"] = f"{prefix} {name}".strip() or None
-    return result
-
-
-def urllib_request(payload: bytes, marker: str):
-    import urllib.request
-    req = urllib.request.Request(TNS_SEARCH_API, data=payload, method="POST")
-    req.add_header("User-Agent", f"tns_marker{marker}")
-    req.add_header("Content-Type", "application/x-www-form-urlencoded")
-    return urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)
-
-
-def brightness_note(mag: float | None, band: str | None) -> str:
-    if mag is None:
-        return "Brightness was not measured cleanly in this picture."
-    where = f" in {band} light" if band else ""
-    if mag < 19:
-        how = "bright enough for a big telescope to see easily"
-    elif mag < 21:
-        how = "faint, but clear in the telescope picture"
+    best = None
+    best_sep = TNS_RADIUS_ARCSEC
+    # Coarse declination gate keeps the 200k-row scan cheap.
+    dec_pad = TNS_RADIUS_ARCSEC / 3600.0
+    oid_token = (oid or "").strip()
+    oid_pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(oid_token)}(?![A-Za-z0-9])") if oid_token else None
+    for row in catalog:
+        if oid_pattern and oid_pattern.search(row.get("internal_names") or ""):
+            sep = separation_arcsec(ra, dec, row["ra"], row["dec"])
+            best = row
+            best_sep = sep
+            break
+        if abs(row["dec"] - dec) > dec_pad:
+            continue
+        sep = separation_arcsec(ra, dec, row["ra"], row["dec"])
+        if sep <= best_sep:
+            best = row
+            best_sep = sep
+    if best:
+        result["tns_status"] = "known"
+        result["tns_name"] = best["name"] or None
+        result["tns_sep_arcsec"] = round(best_sep, 2)
     else:
-        how = "very faint - only a big telescope can catch it"
-    return f"About magnitude {mag:.1f}{where}: {how}. Smaller magnitude numbers mean brighter."
-
-
-def rarity_for(class_name: str, truly_new: bool, tns_status: str) -> str:
-    if truly_new:
-        return "Ultra-Rare"
-    if class_name == "SN" and tns_status != "known":
-        return "Rare"
-    return "Common"
+        result["tns_status"] = "unclaimed"
+    return result
 
 
 def mjd_to_utc(mjd: float) -> datetime:
@@ -432,93 +483,165 @@ def human_utc(dt: datetime) -> str:
     return dt.strftime("%b %d, %Y at %H:%M UTC").replace(" 0", " ")
 
 
-def build_item(obj: dict, det: dict, class_name: str) -> dict:
+def build_item(obj: dict, det: dict, survey: str) -> dict:
     oid = str(obj["oid"])
-    info = CLASS_INFO.get(class_name, {"object_type": f"{class_name} Candidate",
-                                       "summaries": ["Something changed between the old and new pictures!"]})
     pct = int(round(100 * float(obj["probability"])))
     observed = mjd_to_utc(float(det["mjd"]))
-    band = det.get("band_map", {}).get(str(det.get("band")))
-    band_label = BAND_NAMES.get(band, band) if band else None
-    summary = info["summaries"][int(oid[-4:]) % len(info["summaries"])]
-    ra = round(float(det["ra"]), 5)
-    dec = round(float(det["dec"]), 5)
-    mag_latest = flux_to_mag(det.get("psfFlux"))
-    mag_diff = flux_to_mag(det.get("scienceFlux") - det.get("templateFlux")) if det.get("scienceFlux") is not None and det.get("templateFlux") is not None else None
+    if survey == "ZTF":
+        band = ZTF_FID.get(int(det["fid"])) if det.get("fid") is not None else None
+        mag = None
+        try:
+            mag = round(float(det["magpsf"]), 2)
+        except (TypeError, ValueError, KeyError):
+            mag = None
+        candid = str(det["candid"])
+        explorer = ZTF_EXPLORER_URL.format(oid=oid)
+        survey_label = "ZTF"
+    else:
+        band = det.get("band_map", {}).get(str(det.get("band")))
+        mag = flux_to_mag(det.get("psfFlux"))
+        candid = str(det["measurement_id"])
+        explorer = EXPLORER_URL.format(oid=oid)
+        survey_label = "Rubin"
+    ra = round(float(det["ra"]), 6)
+    dec = round(float(det["dec"]), 6)
     first_mjd = float(obj.get("firstmjd") or det["mjd"])
     last_mjd = float(obj.get("lastmjd") or det["mjd"])
-    ndet = int(obj.get("n_det") or 0)
-    explorer = EXPLORER_URL.format(oid=oid)
+    ndet = int(obj.get("n_det") or obj.get("ndet") or 0)
+    discovery = mjd_to_utc(first_mjd)
     return {
         "id": oid,
         "oid": oid,
-        "candid": str(det["measurement_id"]),
-        "object_type": info["object_type"],
-        "class_label": CLASS_LABELS.get(class_name, info["object_type"]),
-        "raw_class": class_name,
-        "rarity": "Common",
+        "candid": candid,
+        "object_type": "Supernova candidate",
+        "raw_class": "SN",
         "confidence_pct": pct,
         "probability": round(float(obj["probability"]), 4),
         "ra": ra,
         "dec": dec,
-        "ra_sexagesimal": sexagesimal(ra, True),
-        "dec_sexagesimal": sexagesimal(dec, False),
+        "ra_deg": ra,
+        "dec_deg": dec,
+        "ra_hms": ra_hms(ra),
+        "dec_dms": dec_dms(dec),
         "ndet": ndet,
-        "mag_latest": mag_latest,
-        "mag_diff": mag_diff,
-        "brightness_note": brightness_note(mag_latest, band_label),
+        "magnitude": mag,
+        "mag_latest": mag,
         "first_mjd": round(first_mjd, 5),
         "last_mjd": round(last_mjd, 5),
-        "first_seen_utc": mjd_to_utc(first_mjd).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "discovery_utc": discovery.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "discovery_jd": round(first_mjd + 2400000.5, 5),
+        "first_seen_utc": discovery.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "last_seen_utc": mjd_to_utc(last_mjd).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "observed_at": {
             "utc_iso": observed.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "human": human_utc(observed),
             "mjd": round(float(det["mjd"]), 5),
         },
-        "filter_band": band_label,
-        "kid_summary": summary,
+        "filter_band": BAND_NAMES.get(band, band) if band else None,
+        "survey": survey_label,
+        "broker": "ALeRCE",
+        "broker_url": explorer,
         "img_new": f"{STAMP_URL_PREFIX}{oid}_new.png",
         "img_old": f"{STAMP_URL_PREFIX}{oid}_old.png",
         "img_diff": f"{STAMP_URL_PREFIX}{oid}_diff.png",
         "explorer_url": explorer,
         "alerce_url": explorer,
-        "tns_status": "unchecked",
+        "tns_status": "check_manually",
         "tns_name": None,
         "tns_search_url": tns_search_url(ra, dec),
-        "is_truly_new_candidate": False,
+        "tns_sep_arcsec": None,
     }
 
 
-def enrich_with_tns(items: list[dict]) -> None:
-    creds = tns_credentials()
-    if creds:
-        log("TNS bot credentials found; cone-searching each candidate.")
-    else:
-        log("TNS credentials not set; leaving candidates unchecked with a manual search link.")
+def enrich_with_tns(items: list[dict]) -> dict:
+    try:
+        catalog, stamp = load_tns_catalog()
+        status = "ok"
+    except (UpstreamError, zipfile.BadZipFile, csv.Error, OSError) as exc:
+        log(f"TNS public catalog unavailable ({exc}); marking candidates for a manual check.")
+        catalog, stamp, status = None, None, "manual_required"
     for item in items:
-        tns = check_tns(item["ra"], item["dec"], creds)
-        item.update(tns)
-        transient = item["raw_class"] == "SN"
-        item["is_truly_new_candidate"] = bool(
-            item["ndet"] >= 2 and transient and item["tns_status"] != "known"
-        )
-        item["rarity"] = rarity_for(item["raw_class"], item["is_truly_new_candidate"], item["tns_status"])
-        if creds:
-            time.sleep(1.0)
+        item.update(match_tns(item["ra"], item["dec"], catalog, item.get("oid")))
+    return {"tns_check": status, "tns_catalog_stamp": stamp, "tns_catalog_size": len(catalog or [])}
 
 
-def try_candidate(obj: dict, class_name: str, staging: Path) -> dict | None:
+def try_lsst(obj: dict, staging: Path) -> dict | None:
     oid = str(obj["oid"])
     try:
-        det = best_detection(oid, class_name)
+        det = best_detection(oid, "SN")
         if det is None:
             log(f"  skip {oid}: no clean detection with stamps")
             return None
         mid = str(det["measurement_id"])
         arrays = {k: fetch_stamp(oid, mid, v) for k, v in STAMP_TYPES.items()}
         render_stamps(arrays["new"], arrays["old"], arrays["diff"], staging / oid)
-        item = build_item(obj, det, class_name)
+        item = build_item(obj, det, "Rubin")
+        if item["ndet"] < 1:
+            item["ndet"] = 1
+        return item
+    except (UpstreamError, ValueError, KeyError, OSError) as exc:
+        log(f"  skip {oid}: {exc}")
+        for p in staging.glob(f"{oid}_*.png"):
+            p.unlink()
+        return None
+
+
+def list_ztf_candidates() -> list[dict]:
+    params = {
+        "class": "SN",
+        "probability": MIN_PROBABILITY,
+        "page_size": 100,
+        # Ordering ZTF by firstmjd currently returns HTTP 500. lastmjd works,
+        # and rank_candidates then keeps only recently discovered objects.
+        "order_by": "lastmjd",
+        "order_mode": "DESC",
+    }
+    payload = http_get(ZTF_OBJECTS_URL, params).json()
+    items = payload.get("items", []) if isinstance(payload, dict) else []
+    if not items:
+        return []
+    current = now_mjd()
+    recent = [
+        i for i in items
+        if i.get("lastmjd") is not None and current - float(i["lastmjd"]) <= MAX_AGE_DAYS
+    ]
+    return rank_candidates(recent)
+
+
+def best_ztf_detection(oid: str) -> dict | None:
+    dets = http_get(ZTF_DETECTIONS_URL.format(oid=oid), {}).json()
+    good = []
+    for d in dets if isinstance(dets, list) else []:
+        if not d.get("has_stamp"):
+            continue
+        if d.get("isdiffpos") in (0, "0", False, "f"):
+            continue
+        if d.get("rb") is not None and float(d["rb"]) < 0.5:
+            continue
+        good.append(d)
+    return max(good, key=lambda d: float(d["mjd"])) if good else None
+
+
+def fetch_ztf_stamp(oid: str, candid: str, stamp_type: str) -> np.ndarray:
+    params = {"oid": oid, "candid": candid, "type": stamp_type, "format": "fits"}
+    return read_fits_primary(http_get(ZTF_STAMP_URL, params).content)
+
+
+def try_ztf(obj: dict, staging: Path) -> dict | None:
+    oid = str(obj["oid"])
+    try:
+        det = best_ztf_detection(oid)
+        if det is None:
+            log(f"  skip {oid}: no clean ZTF detection with stamps")
+            return None
+        candid = str(det["candid"])
+        arrays = {
+            "new": fetch_ztf_stamp(oid, candid, "science"),
+            "old": fetch_ztf_stamp(oid, candid, "template"),
+            "diff": fetch_ztf_stamp(oid, candid, "difference"),
+        }
+        render_stamps(arrays["new"], arrays["old"], arrays["diff"], staging / oid)
+        item = build_item(obj, det, "ZTF")
         if item["ndet"] < 1:
             item["ndet"] = 1
         return item
@@ -530,43 +653,55 @@ def try_candidate(obj: dict, class_name: str, staging: Path) -> dict | None:
 
 
 def collect(staging: Path) -> tuple[list[dict], dict]:
-    classifier, version = pick_classifier()
-    log(f"classifier: {classifier} v{version}")
-    pools: dict[str, list[dict]] = {}
-    for class_name, _ in CLASS_PLAN:
-        try:
-            pools[class_name] = list_candidates(classifier, class_name)
-            log(f"{class_name}: {len(pools[class_name])} recent candidates >= {MIN_PROBABILITY:.0%}")
-        except UpstreamError as exc:
-            log(f"{class_name}: query failed ({exc})")
-            pools[class_name] = []
-    if not any(pools.values()):
-        raise UpstreamError("no candidates returned for any class")
+    classifier, version = "unavailable", "unknown"
+    lsst_pool: list[dict] = []
+    ztf_pool: list[dict] = []
+    try:
+        classifier, version = pick_classifier()
+        log(f"LSST classifier: {classifier} v{version}")
+        lsst_pool = list_candidates(classifier, "SN")
+        log(f"LSST SN: {len(lsst_pool)} recent candidates >= {MIN_PROBABILITY:.0%}")
+    except UpstreamError as exc:
+        log(f"LSST query failed ({exc})")
+    try:
+        ztf_pool = list_ztf_candidates()
+        log(f"ZTF SN: {len(ztf_pool)} recent candidates >= {MIN_PROBABILITY:.0%}")
+    except UpstreamError as exc:
+        log(f"ZTF query failed ({exc})")
+    if not lsst_pool and not ztf_pool:
+        raise UpstreamError("no candidates returned from LSST or ZTF")
 
     items: list[dict] = []
     used: set[str] = set()
 
-    def take(class_name: str, want: int) -> None:
+    def take(pool: list[dict], want: int, survey: str) -> None:
         got = 0
-        pool = pools.get(class_name, [])
         while pool and got < want and len(items) < TARGET_TOTAL:
             obj = pool.pop(0)
             oid = str(obj["oid"])
             if oid in used:
                 continue
             used.add(oid)
-            item = try_candidate(obj, class_name, staging)
+            item = try_lsst(obj, staging) if survey == "Rubin" else try_ztf(obj, staging)
             if item:
                 items.append(item)
                 got += 1
-                log(f"  + {class_name} {oid} ({item['confidence_pct']}%)")
+                log(f"  + {survey} {oid} ({item['confidence_pct']}%)")
 
-    for class_name, want in CLASS_PLAN:
-        take(class_name, want)
-    take("SN", TARGET_TOTAL - len(items))
+    take(lsst_pool, LSST_TARGET, "Rubin")
+    take(ztf_pool, ZTF_TARGET, "ZTF")
+    take(lsst_pool, TARGET_TOTAL - len(items), "Rubin")
+    take(ztf_pool, TARGET_TOTAL - len(items), "ZTF")
+    if not items:
+        raise UpstreamError("no candidates had usable cutouts")
 
-    enrich_with_tns(items)
-    meta = {"classifier_name": classifier, "classifier_version": version}
+    tns_meta = enrich_with_tns(items)
+    meta = {
+        "classifier_name": classifier,
+        "classifier_version": version,
+        "surveys": sorted({item["survey"] for item in items}),
+        **tns_meta,
+    }
     return items, meta
 
 
@@ -593,27 +728,30 @@ def publish(items: list[dict], meta: dict, staging: Path) -> None:
         shutil.copyfile(staging / name, STAMP_DIR / name)
 
     now = datetime.now(timezone.utc)
-    rarity_order = {"Ultra-Rare": 0, "Rare": 1, "Common": 2}
-    items.sort(key=lambda i: (rarity_order[i["rarity"]], -i["ndet"], -i["confidence_pct"]))
+    status_order = {"unclaimed": 0, "check_manually": 1, "known": 2}
+    items.sort(key=lambda i: (status_order.get(i["tns_status"], 9), -i["ndet"], -i["confidence_pct"]))
     checked = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    surveys = meta.get("surveys") or []
     doc = {
-        "schema_version": 2,
+        "schema_version": 3,
         "updated_at_utc": checked,
         "last_checked_utc": checked,
         "updated_at_human": human_utc(now),
         "source_broker": SOURCE_BROKER,
         "source_broker_url": "https://alerce.online/",
-        "source_survey": SOURCE_SURVEY,
+        "source_survey": " and ".join(surveys) if surveys else SOURCE_SURVEY,
         "source_survey_url": "https://rubinobservatory.org/",
-        "classifier": meta,
+        "classifier": {"classifier_name": meta.get("classifier_name"), "classifier_version": meta.get("classifier_version")},
+        "tns_check": meta.get("tns_check", "manual_required"),
+        "tns_catalog_stamp": meta.get("tns_catalog_stamp"),
         "selection": {
             "min_confidence_pct": int(MIN_PROBABILITY * 100),
             "max_age_days": MAX_AGE_DAYS,
+            "max_discovery_age_days": MAX_DISCOVERY_AGE_DAYS,
             "tns_radius_arcsec": TNS_RADIUS_ARCSEC,
-            "tns_checked": bool(tns_credentials()),
-            "note": "Automated candidate alerts from a machine-learning stamp classifier. Not confirmed discoveries.",
+            "tns_checked": meta.get("tns_check") == "ok",
+            "note": "Automated supernova-candidate alerts. A missing TNS match is not an official discovery until a person checks the pictures and submits a report.",
         },
-        "rarity_rules": RARITY_RULES,
         "items": items,
     }
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
@@ -643,7 +781,8 @@ def main() -> int:
         publish(items, meta, staging)
     counts: dict[str, int] = {}
     for i in items:
-        counts[i["raw_class"]] = counts.get(i["raw_class"], 0) + 1
+        key = f"{i['survey']}:{i['tns_status']}"
+        counts[key] = counts.get(key, 0) + 1
     log(f"Wrote {len(items)} discoveries {counts} to {OUT_JSON.name}")
     return 0
 

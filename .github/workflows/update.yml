@@ -16,7 +16,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -31,10 +31,6 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Fetch latest telescope alerts
-        env:
-          TNS_API_KEY: ${{ secrets.TNS_API_KEY }}
-          TNS_BOT_NAME: ${{ secrets.TNS_BOT_NAME }}
-          TNS_BOT_ID: ${{ secrets.TNS_BOT_ID }}
         run: python fetch_space.py
 
       - name: Commit and push if anything changed
