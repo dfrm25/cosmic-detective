@@ -1,0 +1,62 @@
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: See whether GitHub Pages is on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages")
+          echo "status=${code}" >> "$GITHUB_OUTPUT"
+          if [ "$code" != "200" ]; then
+            echo "GitHub Pages is not enabled yet (HTTP ${code}). Skipping deploy."
+          fi
+
+      - name: Configure GitHub Pages
+        if: steps.pages.outputs.status == '200'
+        uses: actions/configure-pages@v5
+
+      - name: Collect the public site
+        if: steps.pages.outputs.status == '200'
+        run: |
+          mkdir -p _site
+          cp index.html styles.css app.js discoveries.json .nojekyll _site/
+          cp -R assets _site/assets
+
+      - name: Upload site
+        if: steps.pages.outputs.status == '200'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deployment
+        if: steps.pages.outputs.status == '200'
+        uses: actions/deploy-pages@v4

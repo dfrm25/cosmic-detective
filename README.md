@@ -13,12 +13,11 @@ It costs **$0/month** to run. There are no accounts, ads, paid APIs, or servers.
 
 These alerts are **automated candidates**, not officially confirmed or named discoveries. Every card links to the object's page on the ALeRCE LSST Explorer so a parent or teacher can inspect the real data.
 
-## Turn on the website
+## Website
 
-1. On GitHub, open this repository and go to **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
-3. Choose branch **main** and folder **/ (root)**, then save.
-4. After a minute or two the site is at [https://dfrm25.github.io/cosmic-detective/](https://dfrm25.github.io/cosmic-detective/).
+Every push to `main` republishes the site. The 6-hour telescope scan does the same after it saves new pictures.
+
+The GitHub Pages address is [https://dfrm25.github.io/cosmic-detective/](https://dfrm25.github.io/cosmic-detective/). GitHub only lets a person turn Pages on the first time: **Settings → Pages → Source → GitHub Actions**. After that, deploys need no more buttons.
 
 All paths in the site are relative (`./discoveries.json`, `./assets/...`), so the site works on that project subpath.
 

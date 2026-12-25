@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: update-discoveries
@@ -33,6 +34,8 @@ jobs:
         run: python fetch_space.py
 
       - name: Commit and push if anything changed
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -44,3 +47,6 @@ jobs:
           git commit -m "Update discoveries from the latest telescope scan"
           git pull --rebase origin main
           git push origin HEAD:main
+          # Pushes made with GITHUB_TOKEN do not start other workflows, so
+          # ask the site deploy to run after new telescope pictures land.
+          gh workflow run pages.yml --ref main
