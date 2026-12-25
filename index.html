@@ -19,10 +19,7 @@
         <path d="M39 39 L56 56" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
         <path d="M27 17 L29.5 24.5 L37 27 L29.5 29.5 L27 37 L24.5 29.5 L17 27 L24.5 24.5 Z" fill="#ffd34d"/>
       </svg>
-      <div>
-        <h1>Cosmic Detective</h1>
-        <p class="tagline">Spot the difference in <strong>real</strong> space pictures</p>
-      </div>
+      <h1>Cosmic Detective</h1>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="soundToggle" type="button" aria-pressed="false" aria-label="Sound effects off">
@@ -33,6 +30,7 @@
       </button>
     </div>
   </header>
+  <p class="tagline">Spot the dot in the center — is it a real space event or a camera glitch?</p>
 
   <section class="scan-status" aria-live="polite">
     <span class="pulse" aria-hidden="true"></span>
@@ -40,37 +38,30 @@
   </section>
 
   <section class="passport" aria-label="Explorer Passport">
-    <div class="passport-head">
-      <div>
-        <p class="eyebrow">Explorer Passport</p>
-        <p class="rank" id="rankName">Space Rookie</p>
-      </div>
-      <div class="rank-badge" id="rankBadge" aria-hidden="true">1</div>
-    </div>
-    <div class="progress" role="progressbar" aria-label="Progress to next rank" aria-valuemin="0" aria-valuemax="100" id="rankProgress">
+    <p class="passport-line">
+      <span class="rank" id="rankName">Space Rookie</span>
+      <span class="rank-badge" id="rankBadge" hidden>1</span>
+      <span><b id="statChecked">0</b> checked</span>
+      <span><b id="statReal">0</b> real</span>
+      <span><b id="statGlitch">0</b> glitches</span>
+    </p>
+    <div class="progress" role="progressbar" aria-label="Progress to next rank" aria-valuemin="0" aria-valuemax="100" id="rankProgress" hidden>
       <span id="rankBar"></span>
     </div>
-    <p class="next-rank" id="nextRank"></p>
-    <dl class="stats">
-      <div><dt>Mysteries Checked</dt><dd id="statChecked">0</dd></div>
-      <div><dt>Real Events Spotted</dt><dd id="statReal">0</dd></div>
-      <div><dt>Glitches Flagged</dt><dd id="statGlitch">0</dd></div>
-    </dl>
+    <p class="next-rank" id="nextRank" hidden></p>
   </section>
-
-  <section class="howto" aria-label="How to play">
-    <ol>
-      <li><b>Watch</b> the picture blink between <span class="tag old">OLD</span> and <span class="tag new">NEW</span>.</li>
-      <li><b>Spot</b> what changed. Tap <span class="tag diff">What changed?</span> for a hint.</li>
-      <li><b>Decide:</b> real space event or camera glitch?</li>
-    </ol>
-  </section>
-
-  <nav class="filters" aria-label="Filter cards" id="filters"></nav>
 
   <main id="cards" class="cards" aria-live="polite"></main>
 
   <section class="state" id="stateBox" hidden></section>
+
+  <nav class="filters" aria-label="Filter cards" id="filters"></nav>
+
+  <section class="wall" id="wallSection" aria-labelledby="wallTitle">
+    <h2 id="wallTitle">My Discovery Wall</h2>
+    <p class="wall-empty" id="wallEmpty">Nothing saved yet. Open a mystery and tap <b>Save to My Discovery Wall</b>.</p>
+    <div class="wall-grid" id="wallGrid"></div>
+  </section>
 
   <footer class="footer">
     <div class="footer-actions">
@@ -146,7 +137,8 @@
         <li>
           <label class="check-row"><input type="checkbox" id="step4"> <span><b>Step 4 — Save, Name &amp; Report (Parent Assist Mode)</b></span></label>
           <p>Save this Case File to your Discovery Wall! If Steps 1–3 passed, ask a grown-up to help send an official report.</p>
-          <button type="button" class="btn" id="copyReport">Copy Ready-to-Submit Report</button>
+          <button type="button" class="btn" id="saveWall">Save to My Discovery Wall</button>
+          <button type="button" class="btn ghost" id="copyReport">Copy Ready-to-Submit Report</button>
           <a class="btn ghost" id="tnsSubmit" href="https://www.wis-tns.org/submit" target="_blank" rel="noopener">Open TNS Reporting Form</a>
           <p class="small">Requires a free adult/registered TNS account. Only report a clean, genuinely new exploding-star candidate.</p>
         </li>
@@ -158,29 +150,60 @@
 
   <template id="cardTemplate">
     <article class="card">
-      <div class="card-top">
-        <span class="rarity"></span>
-        <span class="match"></span>
-      </div>
-      <p class="discovery-badge" hidden>Potential New Discovery!</p>
-      <div class="card-title">
-        <h2 class="nickname-display"></h2>
-        <p class="hypothesis"></p>
-        <p class="object-type"></p>
-        <p class="object-id"></p>
-      </div>
       <div class="viewer">
-        <div class="frame">
-          <img class="stamp" alt="" decoding="async" width="240" height="240">
-          <svg class="reticle" viewBox="0 0 100 100" aria-hidden="true">
-            <circle cx="50" cy="50" r="13" fill="none" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M50 22v16M50 62v16M22 50h16M62 50h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          </svg>
-          <span class="frame-label"></span>
-          <span class="stamp-badge" hidden></span>
-          <div class="img-fallback" hidden>Picture missing - try the real data link below.</div>
+        <div class="panels">
+          <figure class="panel" data-mode="old">
+            <div class="frame">
+              <img class="stamp stamp-old" alt="" decoding="async" width="240" height="240">
+              <svg class="reticle" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 2.2"/>
+                <path d="M50 28v8M50 64v8M28 50h8M64 50h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+              <span class="frame-label old">OLD</span>
+            </div>
+          </figure>
+          <figure class="panel active" data-mode="new">
+            <div class="frame">
+              <img class="stamp stamp-new" alt="" decoding="async" width="240" height="240">
+              <svg class="reticle" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 2.2"/>
+                <path d="M50 28v8M50 64v8M28 50h8M64 50h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+              <span class="frame-label new">NEW</span>
+              <span class="stamp-badge" hidden></span>
+              <div class="img-fallback" hidden>Picture missing - try the real data link below.</div>
+            </div>
+          </figure>
+          <figure class="panel" data-mode="diff">
+            <div class="frame">
+              <img class="stamp stamp-diff" alt="" decoding="async" width="240" height="240">
+              <svg class="reticle" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 2.2"/>
+                <path d="M50 28v8M50 64v8M28 50h8M64 50h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+              <span class="frame-label diff">DIFF</span>
+            </div>
+          </figure>
+        </div>
+        <div class="view-toggle" role="group" aria-label="Picture style">
+          <button type="button" class="ctrl smooth" aria-pressed="true">Smoothed</button>
+          <button type="button" class="ctrl raw-pixels" aria-pressed="false">Raw Pixels</button>
         </div>
         <p class="legend"><span class="gold">Gold = Brighter</span> · <span class="blue">Blue = Dimmer</span></p>
+        <p class="blur-note">Why is it blurry? Real telescope alerts are tiny 30×30 pixel snapshots—just like a coin seen from half a mile away.</p>
+      </div>
+      <div class="vote" role="group" aria-label="Your verdict">
+        <button type="button" class="vote-btn real" data-vote="real">Real Space Event!</button>
+        <button type="button" class="vote-btn glitch" data-vote="glitch">Looks Like a Glitch</button>
+        <button type="button" class="vote-btn unsure" data-vote="unsure">Not Sure</button>
+      </div>
+      <button type="button" class="discovery-badge" hidden>Potential New Discovery!</button>
+      <div class="viewer viewer-extra">
+        <div class="mode-toggle" role="group" aria-label="Which picture to show">
+          <button type="button" class="ctrl" data-mode="old">OLD</button>
+          <button type="button" class="ctrl" data-mode="new" aria-pressed="true">NEW</button>
+          <button type="button" class="ctrl" data-mode="diff">DIFF</button>
+        </div>
         <div class="viewer-controls">
           <button type="button" class="ctrl play" aria-pressed="false"></button>
           <button type="button" class="ctrl flip">Flip</button>
@@ -190,11 +213,26 @@
           </button>
         </div>
       </div>
+      <div class="card-title">
+        <h2 class="nickname-display"></h2>
+        <p class="hypothesis"></p>
+        <p class="object-type"></p>
+        <p class="object-id"></p>
+        <div class="card-top">
+          <span class="rarity"></span>
+          <span class="match"></span>
+        </div>
+      </div>
       <p class="summary"></p>
-      <div class="vote" role="group" aria-label="Your verdict">
-        <button type="button" class="vote-btn real" data-vote="real">Real Space Event!</button>
-        <button type="button" class="vote-btn glitch" data-vote="glitch">Looks Like a Glitch</button>
-        <button type="button" class="vote-btn unsure" data-vote="unsure">Not Sure</button>
+      <div class="wider-sky">
+        <p class="wider-label">Wider sky around this dot (helps show if it's inside a real galaxy!)</p>
+        <img class="wider-img" alt="Wider sky around this object" width="256" height="256" hidden>
+        <p class="wider-fallback" hidden>This spot is outside the Legacy Survey map, so here is a wider all-sky picture instead.</p>
+        <p class="wider-links">
+          <a class="legacy-link" target="_blank" rel="noopener">Open Legacy Survey Viewer</a>
+          ·
+          <a class="aladin-link" target="_blank" rel="noopener">Open Aladin Lite</a>
+        </p>
       </div>
       <div class="nickname-row">
         <button type="button" class="link-btn nickname-edit">Give it a nickname</button>
@@ -220,7 +258,7 @@
         </dl>
         <a class="explorer" target="_blank" rel="noopener">See the real data on ALeRCE</a>
       </details>
-      <button type="button" class="btn protocol-open">Open Discovery Protocol</button>
+      <button type="button" class="btn protocol-open">Help me check if this is really new</button>
       <button type="button" class="btn share">Save / Share Card</button>
     </article>
   </template>

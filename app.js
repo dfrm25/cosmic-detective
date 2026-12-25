@@ -177,18 +177,238 @@
   let data = null;
   let activeFilter = "all";
 
+  function currentMode(state) {
+    return state.diff ? "diff" : state.showNew ? "new" : "old";
+  }
+
   function setFrame(c) {
-    const { item, state, img, label } = c;
-    let mode = state.diff ? "diff" : state.showNew ? "new" : "old";
-    const src = { new: item.img_new, old: item.img_old, diff: item.img_diff }[mode];
-    if (img.getAttribute("src") !== src) img.setAttribute("src", src);
-    img.alt = {
-      new: `NEW picture of ${item.object_type} ${item.id}`,
-      old: `OLD picture of the same patch of sky`,
-      diff: `What changed: NEW minus OLD`,
-    }[mode];
-    label.className = `frame-label ${mode}`;
-    label.textContent = { new: "NEW · After", old: "OLD · Before", diff: "WHAT CHANGED" }[mode];
+    const mode = currentMode(c.state);
+    c.el.querySelectorAll(".panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.dataset.mode === mode);
+    });
+    c.el.querySelectorAll(".mode-toggle [data-mode]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+    });
+    const diffBtn = c.el.querySelector(".viewer-controls .diff");
+    if (diffBtn) diffBtn.setAttribute("aria-pressed", String(!!c.state.diff));
+  }
+
+  function showMode(c, mode) {
+    c.state.playing = false;
+    c.state.diff = mode === "diff";
+    c.state.showNew = mode !== "old";
+    updatePlayBtn(c);
+    setFrame(c);
+  }
+
+  const smoothCache = new Map();
+  function smoothStamp(src) {
+    if (smoothCache.has(src)) return Promise.resolve(smoothCache.get(src));
+    return new Promise((resolve) => {
+      const im = new Image();
+      im.onload = () => {
+        try {
+          // Stamps are saved as 8x nearest-neighbor enlargements of the real 30x30 alert.
+          // Average back to those 30x30 pixels, then scale up smoothly for display only.
+          const small = document.createElement("canvas");
+          small.width = 30;
+          small.height = 30;
+          const sctx = small.getContext("2d");
+          sctx.imageSmoothingEnabled = true;
+          sctx.imageSmoothingQuality = "high";
+          sctx.drawImage(im, 0, 0, 30, 30);
+          const big = document.createElement("canvas");
+          big.width = 240;
+          big.height = 240;
+          const bctx = big.getContext("2d");
+          bctx.imageSmoothingEnabled = true;
+          bctx.imageSmoothingQuality = "high";
+          bctx.drawImage(small, 0, 0, 240, 240);
+          const url = big.toDataURL("image/png");
+          smoothCache.set(src, url);
+          resolve(url);
+        } catch {
+          resolve(src);
+        }
+      };
+      im.onerror = () => resolve(src);
+      im.src = src;
+    });
+  }
+
+  function paintStamps(c) {
+    const raw = c.el.classList.contains("raw-pixels");
+    c.el.querySelectorAll(".stamp").forEach((img) => {
+      const src = img.dataset.src;
+      if (!src) return;
+      if (raw) {
+        img.src = src;
+        return;
+      }
+      smoothStamp(src).then((url) => {
+        if (!c.el.classList.contains("raw-pixels") && img.dataset.src === src) img.src = url;
+      });
+    });
+  }
+
+  function setPixelMode(c, raw) {
+    c.el.classList.toggle("raw-pixels", raw);
+    c.el.querySelector(".smooth").setAttribute("aria-pressed", String(!raw));
+    c.el.querySelector(".raw-pixels").setAttribute("aria-pressed", String(raw));
+    paintStamps(c);
+  }
+
+  function bindSwipe(c) {
+    const stage = c.el.querySelector(".panels");
+    let startX = null;
+    stage.addEventListener("pointerdown", (e) => { startX = e.clientX; });
+    stage.addEventListener("pointerup", (e) => {
+      if (startX == null) return;
+      const dx = e.clientX - startX;
+      startX = null;
+      if (Math.abs(dx) < 40) return;
+      const order = ["old", "new", "diff"];
+      const i = order.indexOf(currentMode(c.state));
+      const next = dx < 0 ? Math.min(2, i + 1) : Math.max(0, i - 1);
+      showMode(c, order[next]);
+    });
+  }
+
+  function aladinCutoutUrl(item) {
+    const q = new URLSearchParams({
+      hips: "CDS/P/DSS2/color",
+      format: "jpg",
+      width: "256",
+      height: "256",
+      fov: "0.08",
+      projection: "TAN",
+      coordsys: "icrs",
+      ra: String(item.ra),
+      dec: String(item.dec),
+    });
+    return `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?${q}`;
+  }
+
+  function loadWiderSky(c) {
+    const item = c.item;
+    const img = c.el.querySelector(".wider-img");
+    const fallback = c.el.querySelector(".wider-fallback");
+    c.el.querySelector(".legacy-link").href = `https://www.legacysurvey.org/viewer?ra=${item.ra}&dec=${item.dec}&layer=ls-dr10&zoom=14`;
+    c.el.querySelector(".aladin-link").href = `https://aladin.cds.unistra.fr/AladinLite/?target=${encodeURIComponent(item.ra + " " + item.dec)}&fov=0.12&survey=P%2FDSS2%2Fcolor`;
+
+    // Legacy Survey often has no CORS headers, and many Rubin fields sit south of
+    // its map and return a blank square. Show a CORS-friendly all-sky cutout, and
+    // keep the Legacy Survey link for anyone who wants that viewer.
+    img.onload = () => {
+      img.hidden = false;
+      fallback.hidden = false;
+      fallback.textContent = "Wider all-sky picture. Open Legacy Survey below if this spot is on that map.";
+    };
+    img.onerror = () => {
+      img.hidden = true;
+      fallback.hidden = false;
+      fallback.textContent = "The wider picture could not load. Use the links below to open the real sky map.";
+    };
+    img.src = aladinCutoutUrl(item);
+  }
+
+  function watchWiderSky(c) {
+    const box = c.el.querySelector(".wider-sky");
+    if (!("IntersectionObserver" in window)) {
+      loadWiderSky(c);
+      return;
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        io.disconnect();
+        loadWiderSky(c);
+      }
+    }, { rootMargin: "240px" });
+    io.observe(box);
+  }
+
+  function cutoutDataUrl(card) {
+    try {
+      const img = card.images.new;
+      if (!img.complete || !img.naturalWidth) return card.item.img_new;
+      const cv = document.createElement("canvas");
+      cv.width = img.naturalWidth;
+      cv.height = img.naturalHeight;
+      cv.getContext("2d").drawImage(img, 0, 0);
+      return cv.toDataURL("image/png");
+    } catch {
+      return card.item.img_new;
+    }
+  }
+
+  function saveToWall(card) {
+    const item = card.item;
+    store.wall[item.id] = {
+      oid: item.oid || item.id,
+      nickname: store.nicknames[item.id] || null,
+      class_label: item.class_label || item.object_type,
+      date: item.first_seen_utc || (item.observed_at && item.observed_at.utc_iso) || new Date().toISOString(),
+      cutout: cutoutDataUrl(card),
+      alerce_url: item.alerce_url || item.explorer_url,
+      tns_search_url: item.tns_search_url || null,
+      wall_key: item.id,
+      saved_at: new Date().toISOString(),
+    };
+    saveStore();
+    renderWall();
+  }
+
+  function renderWall() {
+    const grid = $("#wallGrid");
+    const empty = $("#wallEmpty");
+    if (!grid || !empty) return;
+    const entries = Object.values(store.wall || {});
+    grid.textContent = "";
+    empty.hidden = entries.length > 0;
+    entries.sort((a, b) => String(b.saved_at || "").localeCompare(String(a.saved_at || "")));
+    entries.forEach((entry) => {
+      const card = document.createElement("article");
+      card.className = "wall-card";
+      const img = document.createElement("img");
+      img.src = entry.cutout || "";
+      img.alt = entry.nickname || entry.class_label || "Saved mystery";
+      const title = document.createElement("h3");
+      title.textContent = entry.nickname ? `"${entry.nickname}"` : "Saved mystery";
+      const meta = document.createElement("p");
+      meta.textContent = `${entry.class_label || ""} · ${entry.oid || ""}`;
+      const when = document.createElement("p");
+      when.textContent = entry.date ? fmtLocal(entry.date, { month: "short", day: "numeric", year: "numeric" }) : "";
+      const links = document.createElement("p");
+      links.className = "wall-links";
+      if (entry.alerce_url) {
+        const a = document.createElement("a");
+        a.href = entry.alerce_url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = "ALeRCE";
+        links.append(a);
+      }
+      if (entry.tns_search_url) {
+        const a = document.createElement("a");
+        a.href = entry.tns_search_url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = "TNS";
+        links.append(document.createTextNode(" · "), a);
+      }
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn small ghost";
+      del.textContent = "Delete";
+      del.addEventListener("click", () => {
+        delete store.wall[entry.wall_key || entry.oid];
+        saveStore();
+        renderWall();
+        toast("Removed from your Discovery Wall");
+      });
+      card.append(img, title, meta, when, links, del);
+      grid.append(card);
+    });
   }
 
   function updatePlayBtn(c) {
@@ -244,11 +464,21 @@
     const c = {
       item,
       el,
-      img: el.querySelector(".stamp"),
-      label: el.querySelector(".frame-label"),
+      img: el.querySelector(".stamp-new"),
+      label: el.querySelector(".panel[data-mode='new'] .frame-label"),
       state: { showNew: true, playing: !reduceMotion, diff: false, visible: false },
       images: { new: preload(item.img_new), old: preload(item.img_old), diff: preload(item.img_diff) },
     };
+    el.querySelector(".stamp-old").dataset.src = item.img_old;
+    el.querySelector(".stamp-old").src = item.img_old;
+    el.querySelector(".stamp-old").alt = "OLD picture of the same patch of sky";
+    el.querySelector(".stamp-new").dataset.src = item.img_new;
+    el.querySelector(".stamp-new").src = item.img_new;
+    el.querySelector(".stamp-new").alt = `NEW picture of ${item.object_type} ${item.id}`;
+    el.querySelector(".stamp-diff").dataset.src = item.img_diff;
+    el.querySelector(".stamp-diff").src = item.img_diff;
+    el.querySelector(".stamp-diff").alt = "What changed: NEW minus OLD";
+    paintStamps(c);
 
     el.querySelector(".rarity").textContent = item.rarity;
     const match = el.querySelector(".match");
@@ -262,6 +492,7 @@
     badge.hidden = !item.is_truly_new_candidate;
     el.classList.toggle("truly-new", !!item.is_truly_new_candidate);
     el.querySelector(".protocol-open").classList.toggle("hot", !!item.is_truly_new_candidate);
+    badge.addEventListener("click", () => openProtocol(c));
     el.querySelector(".object-id").textContent = `Object ${item.id}`;
     el.querySelector(".summary").textContent = item.kid_summary;
     const obs = item.observed_at || {};
@@ -279,26 +510,23 @@
     el.querySelector(".play").addEventListener("click", () => {
       c.state.playing = !c.state.playing;
       if (c.state.playing) c.state.diff = false;
-      el.querySelector(".diff").setAttribute("aria-pressed", String(c.state.diff));
       updatePlayBtn(c);
       setFrame(c);
     });
     el.querySelector(".flip").addEventListener("click", () => {
-      c.state.playing = false;
-      c.state.diff = false;
-      c.state.showNew = !c.state.showNew;
-      el.querySelector(".diff").setAttribute("aria-pressed", "false");
-      updatePlayBtn(c);
-      setFrame(c);
+      showMode(c, c.state.showNew && !c.state.diff ? "old" : "new");
       sound.play("flip");
     });
-    el.querySelector(".diff").addEventListener("click", (e) => {
-      c.state.diff = !c.state.diff;
-      if (c.state.diff) c.state.playing = false;
-      e.currentTarget.setAttribute("aria-pressed", String(c.state.diff));
-      updatePlayBtn(c);
-      setFrame(c);
+    el.querySelector(".viewer-controls .diff").addEventListener("click", () => {
+      showMode(c, c.state.diff ? "new" : "diff");
     });
+    el.querySelectorAll(".mode-toggle [data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => showMode(c, btn.dataset.mode));
+    });
+    el.querySelector(".smooth").addEventListener("click", () => setPixelMode(c, false));
+    el.querySelector(".raw-pixels").addEventListener("click", () => setPixelMode(c, true));
+    bindSwipe(c);
+    watchWiderSky(c);
     el.querySelector(".target").addEventListener("click", (e) => {
       const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
       e.currentTarget.setAttribute("aria-pressed", String(on));
@@ -785,6 +1013,7 @@
     renderFilters();
     applyFilter();
     startBlinker();
+    renderWall();
     } catch (err) {
       console.warn("alert snapshot not available:", err);
       showNoData("We couldn't find any telescope pictures. The latest sky snapshot is missing or unreadable.");
@@ -857,13 +1086,7 @@
     if (!protocolCard) return;
     const st = protocolState(protocolCard.item.id);
     st[name] = true;
-    if (name === "step4") {
-      store.wall[protocolCard.item.id] = {
-        saved_at: new Date().toISOString(),
-        nickname: store.nicknames[protocolCard.item.id] || null,
-        class_label: protocolCard.item.class_label || protocolCard.item.object_type,
-      };
-    }
+    if (name === "step4") saveToWall(protocolCard);
     saveStore();
     renderProtocol();
   }
@@ -933,6 +1156,12 @@
         saveStore();
         renderProtocol();
       });
+    });
+    $("#saveWall").addEventListener("click", () => {
+      if (!protocolCard) return;
+      saveToWall(protocolCard);
+      markStep("step4");
+      toast("Saved to My Discovery Wall");
     });
     $("#copyReport").addEventListener("click", async () => {
       if (!protocolCard) return;
