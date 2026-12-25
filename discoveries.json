@@ -1,0 +1,286 @@
+{
+  "schema_version": 1,
+  "updated_at_utc": "2026-12-25T15:49:01Z",
+  "updated_at_human": "Dec 25, 2026 at 15:49 UTC",
+  "source_broker": "ALeRCE (Automatic Learning for the Rapid Classification of Events)",
+  "source_broker_url": "https://alerce.online/",
+  "source_survey": "Vera C. Rubin Observatory - Legacy Survey of Space and Time (LSST)",
+  "source_survey_url": "https://rubinobservatory.org/",
+  "classifier": {
+    "classifier_name": "stamp_classifier_rubin_beta_20260421",
+    "classifier_version": "2.0.2"
+  },
+  "selection": {
+    "min_confidence_pct": 70,
+    "max_age_days": 3.0,
+    "note": "Automated candidate alerts from a machine-learning stamp classifier. Not confirmed discoveries."
+  },
+  "rarity_rules": [
+    {
+      "rarity": "Ultra-Rare",
+      "min_confidence_pct": 99
+    },
+    {
+      "rarity": "Rare",
+      "min_confidence_pct": 97
+    },
+    {
+      "rarity": "Common",
+      "min_confidence_pct": 0
+    }
+  ],
+  "items": [
+    {
+      "id": "171387529812509358",
+      "candid": "171387529812509358",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Ultra-Rare",
+      "confidence_pct": 99,
+      "ra": 120.57781,
+      "dec": -60.47766,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:28:39Z",
+        "human": "Dec 25, 2026 at 6:28 UTC",
+        "mjd": 61399.26991
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "Something got much brighter here since the old picture - it could be a star blowing up in a supernova!",
+      "img_new": "./assets/stamps/171387529812509358_new.png",
+      "img_old": "./assets/stamps/171387529812509358_old.png",
+      "img_diff": "./assets/stamps/171387529812509358_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387529812509358?survey=lsst"
+    },
+    {
+      "id": "171387530503520572",
+      "candid": "171387530503520572",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Ultra-Rare",
+      "confidence_pct": 99,
+      "ra": 120.04837,
+      "dec": -53.32747,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:31:58Z",
+        "human": "Dec 25, 2026 at 6:31 UTC",
+        "mjd": 61399.27221
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "Look closely: a new dot of light appeared that wasn't there before - maybe a far-away star going BOOM!",
+      "img_new": "./assets/stamps/171387530503520572_new.png",
+      "img_old": "./assets/stamps/171387530503520572_old.png",
+      "img_diff": "./assets/stamps/171387530503520572_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387530503520572?survey=lsst"
+    },
+    {
+      "id": "171387543028236360",
+      "candid": "171387543028236360",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 141.25208,
+      "dec": 2.37281,
+      "observed_at": {
+        "utc_iso": "2026-12-25T07:43:27Z",
+        "human": "Dec 25, 2026 at 7:43 UTC",
+        "mjd": 61399.32185
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "A brand-new speck of light popped up in a faraway galaxy - it might be a giant star that just exploded!",
+      "img_new": "./assets/stamps/171387543028236360_new.png",
+      "img_old": "./assets/stamps/171387543028236360_old.png",
+      "img_diff": "./assets/stamps/171387543028236360_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387543028236360?survey=lsst"
+    },
+    {
+      "id": "171387531838357941",
+      "candid": "171387531838357941",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 108.0961,
+      "dec": -48.20771,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:38:40Z",
+        "human": "Dec 25, 2026 at 6:38 UTC",
+        "mjd": 61399.27686
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "A brand-new speck of light popped up in a faraway galaxy - it might be a giant star that just exploded!",
+      "img_new": "./assets/stamps/171387531838357941_new.png",
+      "img_old": "./assets/stamps/171387531838357941_old.png",
+      "img_diff": "./assets/stamps/171387531838357941_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387531838357941?survey=lsst"
+    },
+    {
+      "id": "171387529977659808",
+      "candid": "171387529977659808",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 119.90725,
+      "dec": -57.04965,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:29:17Z",
+        "human": "Dec 25, 2026 at 6:29 UTC",
+        "mjd": 61399.27034
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "Something got much brighter here since the old picture - it could be a star blowing up in a supernova!",
+      "img_new": "./assets/stamps/171387529977659808_new.png",
+      "img_old": "./assets/stamps/171387529977659808_old.png",
+      "img_diff": "./assets/stamps/171387529977659808_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387529977659808?survey=lsst"
+    },
+    {
+      "id": "171387529834528912",
+      "candid": "171387529834528912",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 118.48628,
+      "dec": -61.10226,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:28:39Z",
+        "human": "Dec 25, 2026 at 6:28 UTC",
+        "mjd": 61399.26991
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "Look closely: a new dot of light appeared that wasn't there before - maybe a far-away star going BOOM!",
+      "img_new": "./assets/stamps/171387529834528912_new.png",
+      "img_old": "./assets/stamps/171387529834528912_old.png",
+      "img_diff": "./assets/stamps/171387529834528912_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387529834528912?survey=lsst"
+    },
+    {
+      "id": "171387532232622357",
+      "candid": "171387532232622357",
+      "object_type": "Moving Space Rock Candidate",
+      "raw_class": "asteroid",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 105.25846,
+      "dec": -49.62106,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:40:38Z",
+        "human": "Dec 25, 2026 at 6:40 UTC",
+        "mjd": 61399.27822
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "This little light wasn't here before - it could be a space rock passing by on its trip around the Sun!",
+      "img_new": "./assets/stamps/171387532232622357_new.png",
+      "img_old": "./assets/stamps/171387532232622357_old.png",
+      "img_diff": "./assets/stamps/171387532232622357_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387532232622357?survey=lsst"
+    },
+    {
+      "id": "171387544769396862",
+      "candid": "171387544769396862",
+      "object_type": "Moving Space Rock Candidate",
+      "raw_class": "asteroid",
+      "rarity": "Rare",
+      "confidence_pct": 98,
+      "ra": 142.61053,
+      "dec": 2.81392,
+      "observed_at": {
+        "utc_iso": "2026-12-25T07:52:09Z",
+        "human": "Dec 25, 2026 at 7:52 UTC",
+        "mjd": 61399.32789
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "A dot showed up that isn't in the old picture - it might be an asteroid zooming through our Solar System!",
+      "img_new": "./assets/stamps/171387544769396862_new.png",
+      "img_old": "./assets/stamps/171387544769396862_old.png",
+      "img_diff": "./assets/stamps/171387544769396862_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387544769396862?survey=lsst"
+    },
+    {
+      "id": "171387543296671947",
+      "candid": "171387543296671947",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 97,
+      "ra": 142.87918,
+      "dec": -3.03081,
+      "observed_at": {
+        "utc_iso": "2026-12-25T07:44:44Z",
+        "human": "Dec 25, 2026 at 7:44 UTC",
+        "mjd": 61399.32274
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "A brand-new speck of light popped up in a faraway galaxy - it might be a giant star that just exploded!",
+      "img_new": "./assets/stamps/171387543296671947_new.png",
+      "img_old": "./assets/stamps/171387543296671947_old.png",
+      "img_diff": "./assets/stamps/171387543296671947_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387543296671947?survey=lsst"
+    },
+    {
+      "id": "171387531813192014",
+      "candid": "171387531813192014",
+      "object_type": "Supernova Candidate",
+      "raw_class": "SN",
+      "rarity": "Rare",
+      "confidence_pct": 97,
+      "ra": 109.07544,
+      "dec": -47.19636,
+      "observed_at": {
+        "utc_iso": "2026-12-25T06:38:40Z",
+        "human": "Dec 25, 2026 at 6:38 UTC",
+        "mjd": 61399.27686
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "Something got much brighter here since the old picture - it could be a star blowing up in a supernova!",
+      "img_new": "./assets/stamps/171387531813192014_new.png",
+      "img_old": "./assets/stamps/171387531813192014_old.png",
+      "img_diff": "./assets/stamps/171387531813192014_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387531813192014?survey=lsst"
+    },
+    {
+      "id": "170028512375734309",
+      "candid": "171369946355859561",
+      "object_type": "Twinkling Star Candidate",
+      "raw_class": "VS",
+      "rarity": "Common",
+      "confidence_pct": 95,
+      "ra": 149.0852,
+      "dec": 2.54996,
+      "observed_at": {
+        "utc_iso": "2026-12-21T07:16:49Z",
+        "human": "Dec 21, 2026 at 7:16 UTC",
+        "mjd": 61395.30335
+      },
+      "filter_band": "red (r)",
+      "kid_summary": "Compare the star in the middle: it looks brighter or dimmer than before - maybe a variable star!",
+      "img_new": "./assets/stamps/170028512375734309_new.png",
+      "img_old": "./assets/stamps/170028512375734309_old.png",
+      "img_diff": "./assets/stamps/170028512375734309_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/170028512375734309?survey=lsst"
+    },
+    {
+      "id": "171387543887020214",
+      "candid": "171387543887020214",
+      "object_type": "Twinkling Star Candidate",
+      "raw_class": "VS",
+      "rarity": "Common",
+      "confidence_pct": 93,
+      "ra": 133.98537,
+      "dec": -11.43905,
+      "observed_at": {
+        "utc_iso": "2026-12-25T07:48:07Z",
+        "human": "Dec 25, 2026 at 7:48 UTC",
+        "mjd": 61399.32509
+      },
+      "filter_band": "infrared (z)",
+      "kid_summary": "This star changed its brightness between pictures - it might be a star that pulses or flickers on its own!",
+      "img_new": "./assets/stamps/171387543887020214_new.png",
+      "img_old": "./assets/stamps/171387543887020214_old.png",
+      "img_diff": "./assets/stamps/171387543887020214_diff.png",
+      "explorer_url": "https://lsst.alerce.online/object/171387543887020214?survey=lsst"
+    }
+  ]
+}

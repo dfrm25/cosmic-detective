@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070a1a">
+  <meta name="description" content="Cosmic Detective: spot real changes in brand-new telescope pictures from the Vera C. Rubin Observatory. Free for kids, families and classrooms.">
+  <title>Cosmic Detective - Spot the Difference in Real Space Pictures</title>
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="starfield" aria-hidden="true"></div>
+
+  <header class="top">
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="27" cy="27" r="17" fill="none" stroke="currentColor" stroke-width="6"/>
+        <path d="M39 39 L56 56" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
+        <path d="M27 17 L29.5 24.5 L37 27 L29.5 29.5 L27 37 L24.5 29.5 L17 27 L24.5 24.5 Z" fill="#ffd34d"/>
+      </svg>
+      <div>
+        <h1>Cosmic Detective</h1>
+        <p class="tagline">Spot the difference in <strong>real</strong> space pictures</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="soundToggle" type="button" aria-pressed="false" aria-label="Sound effects off">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="sound-on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="sound-off" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button class="icon-btn" id="infoOpen" type="button" aria-label="For parents and curious kids">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M12 7.2v.1" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="scan-status" aria-live="polite">
+    <span class="pulse" aria-hidden="true"></span>
+    <span id="scanStatus">Contacting the telescope...</span>
+  </section>
+
+  <section class="passport" aria-label="Explorer Passport">
+    <div class="passport-head">
+      <div>
+        <p class="eyebrow">Explorer Passport</p>
+        <p class="rank" id="rankName">Space Rookie</p>
+      </div>
+      <div class="rank-badge" id="rankBadge" aria-hidden="true">1</div>
+    </div>
+    <div class="progress" role="progressbar" aria-label="Progress to next rank" aria-valuemin="0" aria-valuemax="100" id="rankProgress">
+      <span id="rankBar"></span>
+    </div>
+    <p class="next-rank" id="nextRank"></p>
+    <dl class="stats">
+      <div><dt>Mysteries Checked</dt><dd id="statChecked">0</dd></div>
+      <div><dt>Real Events Spotted</dt><dd id="statReal">0</dd></div>
+      <div><dt>Glitches Flagged</dt><dd id="statGlitch">0</dd></div>
+    </dl>
+  </section>
+
+  <section class="howto" aria-label="How to play">
+    <ol>
+      <li><b>Watch</b> the picture blink between <span class="tag old">OLD</span> and <span class="tag new">NEW</span>.</li>
+      <li><b>Spot</b> what changed. Tap <span class="tag diff">What changed?</span> for a hint.</li>
+      <li><b>Decide:</b> real space event or camera glitch?</li>
+    </ol>
+  </section>
+
+  <nav class="filters" aria-label="Filter cards" id="filters"></nav>
+
+  <main id="cards" class="cards" aria-live="polite"></main>
+
+  <section class="state" id="stateBox" hidden></section>
+
+  <footer class="footer">
+    <div class="footer-actions">
+      <button class="btn ghost" id="exportLog" type="button">Export My Log (JSON)</button>
+      <button class="btn ghost" id="infoOpen2" type="button">For Parents &amp; Curious Kids</button>
+    </div>
+    <p class="credit" id="credit">Images: Vera C. Rubin Observatory / LSST alerts via the ALeRCE broker.</p>
+    <p class="small">Cosmic Detective is free for everyone. No accounts, no ads, no tracking - your progress stays on this device.</p>
+  </footer>
+
+  <dialog id="infoDialog" class="sheet" aria-labelledby="infoTitle">
+    <form method="dialog" class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="infoTitle">For Parents &amp; Curious Kids</h2>
+        <button class="icon-btn" value="close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <h3>Are these pictures real?</h3>
+      <p>Yes. Every picture comes from the <a href="https://rubinobservatory.org/" target="_blank" rel="noopener">Vera C. Rubin Observatory</a> in Chile, which photographs the whole southern sky every few nights for its Legacy Survey of Space and Time (LSST). When something in the sky changes, Rubin sends out a public <em>alert</em> within minutes.</p>
+      <p>The <a href="https://alerce.online/" target="_blank" rel="noopener">ALeRCE</a> alert broker (based in Chile) collects those alerts and uses a machine-learning "stamp classifier" to guess what each one is. Cosmic Detective checks ALeRCE's free public data every 6 hours and picks about a dozen recent, high-confidence candidates.</p>
+      <h3>What do OLD, NEW and WHAT CHANGED mean?</h3>
+      <ul>
+        <li><b>OLD (Before)</b> - a deep "template" picture of that patch of sky, built from earlier images.</li>
+        <li><b>NEW (After)</b> - the fresh picture that triggered the alert.</li>
+        <li><b>WHAT CHANGED</b> - the computer subtracts OLD from NEW. <span class="gold">Gold</span> means it got brighter; <span class="blue">blue</span> means it got dimmer.</li>
+      </ul>
+      <p>Each picture is a tiny 30 x 30 pixel cutout (about 6 arcseconds across - like a coin seen from half a mile away), enlarged so you can see the pixels. NEW and OLD share one brightness scale so real brightening stays honest.</p>
+      <h3>An honest science note</h3>
+      <p>These are <strong>automated candidate alerts</strong>, not confirmed or officially named discoveries. The confidence percentage is the computer's guess, and computers make mistakes - which is exactly why human eyes help! Many real projects (like Zooniverse's citizen-science searches) rely on volunteers doing this kind of checking. Your votes stay on your device; they are practice, not reports sent to astronomers.</p>
+      <p><b>Rarity</b> is just a game label based on the computer's confidence: <span id="rarityRules">99%+ Ultra-Rare, 97%+ Rare, otherwise Common</span>. Nicknames are fun names you invent - not official astronomer names.</p>
+      <h3>Check the real data yourself</h3>
+      <p>Every card has a <b>"See the real data"</b> link to that object's page on the official ALeRCE LSST Explorer, with its light curve and full details.</p>
+      <p class="small">Data: Vera C. Rubin Observatory (NSF-DOE), LSST alert stream; classifications and cutouts via the ALeRCE broker. Cosmic Detective is an independent free project and is not affiliated with Rubin Observatory or ALeRCE.</p>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <template id="cardTemplate">
+    <article class="card">
+      <div class="card-top">
+        <span class="rarity"></span>
+        <span class="match"></span>
+      </div>
+      <div class="card-title">
+        <h2 class="nickname-display"></h2>
+        <p class="object-type"></p>
+        <p class="object-id"></p>
+      </div>
+      <div class="viewer">
+        <div class="frame">
+          <img class="stamp" alt="" decoding="async" width="240" height="240">
+          <svg class="reticle" viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="13" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M50 22v16M50 62v16M22 50h16M62 50h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span class="frame-label"></span>
+          <span class="stamp-badge" hidden></span>
+          <div class="img-fallback" hidden>Picture missing - try the real data link below.</div>
+        </div>
+        <div class="viewer-controls">
+          <button type="button" class="ctrl play" aria-pressed="false"></button>
+          <button type="button" class="ctrl flip">Flip</button>
+          <button type="button" class="ctrl diff" aria-pressed="false">What changed?</button>
+          <button type="button" class="ctrl target" aria-pressed="true" aria-label="Toggle target circle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+      <p class="summary"></p>
+      <div class="vote" role="group" aria-label="Your verdict">
+        <button type="button" class="vote-btn real" data-vote="real">Real Space Event!</button>
+        <button type="button" class="vote-btn glitch" data-vote="glitch">Looks Like a Glitch</button>
+        <button type="button" class="vote-btn unsure" data-vote="unsure">Not Sure</button>
+      </div>
+      <div class="nickname-row">
+        <button type="button" class="link-btn nickname-edit">Give it a nickname</button>
+        <form class="nickname-form" hidden>
+          <label>
+            <span>Your fun nickname <em>(not an official name)</em></span>
+            <input type="text" maxlength="28" autocomplete="off" enterkeyhint="done" placeholder="e.g. Sparkle Bomb">
+          </label>
+          <div class="nickname-actions">
+            <button type="submit" class="btn small">Save</button>
+            <button type="button" class="btn small ghost nickname-clear">Clear</button>
+          </div>
+        </form>
+      </div>
+      <details class="sky">
+        <summary>Where in the sky?</summary>
+        <dl>
+          <div><dt>Spotted</dt><dd class="observed"></dd></div>
+          <div><dt>Sky position</dt><dd class="coords"></dd></div>
+          <div><dt>Color filter</dt><dd class="band"></dd></div>
+          <div><dt>Broker label</dt><dd class="raw"></dd></div>
+          <div><dt>Alert ID</dt><dd class="candid"></dd></div>
+        </dl>
+        <a class="explorer" target="_blank" rel="noopener">See the real data on ALeRCE</a>
+      </details>
+      <button type="button" class="btn share">Save / Share Card</button>
+    </article>
+  </template>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
