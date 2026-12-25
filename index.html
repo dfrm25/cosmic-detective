@@ -36,7 +36,7 @@
 
   <section class="scan-status" aria-live="polite">
     <span class="pulse" aria-hidden="true"></span>
-    <span id="scanStatus">Contacting the telescope...</span>
+    <span id="scanStatus">Opening the latest sky pictures...</span>
   </section>
 
   <section class="passport" aria-label="Explorer Passport">
@@ -101,10 +101,56 @@
       <p>Each picture is a tiny 30 x 30 pixel cutout (about 6 arcseconds across - like a coin seen from half a mile away), enlarged so you can see the pixels. NEW and OLD share one brightness scale so real brightening stays honest.</p>
       <h3>An honest science note</h3>
       <p>These are <strong>automated candidate alerts</strong>, not confirmed or officially named discoveries. The confidence percentage is the computer's guess, and computers make mistakes - which is exactly why human eyes help! Many real projects (like Zooniverse's citizen-science searches) rely on volunteers doing this kind of checking. Your votes stay on your device; they are practice, not reports sent to astronomers.</p>
-      <p><b>Rarity</b> is just a game label based on the computer's confidence: <span id="rarityRules">99%+ Ultra-Rare, 97%+ Rare, otherwise Common</span>. Nicknames are fun names you invent - not official astronomer names.</p>
+      <p><b>Robot Certainty</b> is the computer's guess. <b>Rarity</b> is a separate game label: Ultra-Rare means a possible new exploding star seen on more than one night that is not already listed on the Transient Name Server. Nicknames are fun names you invent - not official astronomer names.</p>
+      <h3>What if something looks truly new?</h3>
+      <p>Open <b>Discovery Protocol</b> on the card. It walks through four checks: the picture, the official sky registry (TNS), the brightness curve, and a case file. A <b>Potential New Discovery</b> badge means the robot thinks it might be new. It is still not an official discovery.</p>
+      <p>Only a grown-up with a free TNS account should send an official report, and only for a clean, genuinely new exploding-star candidate. Do not report blinking stars, moving space rocks, or camera glitches.</p>
       <h3>Check the real data yourself</h3>
-      <p>Every card has a <b>"See the real data"</b> link to that object's page on the official ALeRCE LSST Explorer, with its light curve and full details.</p>
+      <p>Every card has a <b>"See the real data"</b> link to that object's page on the official ALeRCE LSST Explorer, with its light curve and full details. The TNS search link opens the same patch of sky on the Transient Name Server.</p>
       <p class="small">Data: Vera C. Rubin Observatory (NSF-DOE), LSST alert stream; classifications and cutouts via the ALeRCE broker. Cosmic Detective is an independent free project and is not affiliated with Rubin Observatory or ALeRCE.</p>
+    </form>
+  </dialog>
+
+  <dialog id="protocolDialog" class="sheet" aria-labelledby="protocolTitle">
+    <form method="dialog" class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="protocolTitle">Discovery Protocol</h2>
+        <button class="icon-btn" value="close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <p class="protocol-for" id="protocolFor"></p>
+      <ol class="protocol-steps">
+        <li>
+          <label class="check-row"><input type="checkbox" id="step1"> <span><b>Step 1 — Inspect the Proof</b></span></label>
+          <p>Double-check the blinking picture. Does the bright spot sit cleanly in the middle and look round in both views?</p>
+          <button type="button" class="btn ghost" id="protocolBlink">Blink OLD / NEW / WHAT CHANGED</button>
+        </li>
+        <li>
+          <label class="check-row"><input type="checkbox" id="step2"> <span><b>Step 2 — Check the Official Sky Registry (TNS)</b></span></label>
+          <p>Has any astronomer already reported this exact patch of sky?</p>
+          <p class="status-pill" id="tnsPill"></p>
+          <a class="btn ghost" id="tnsCheck" target="_blank" rel="noopener">Check TNS Registry</a>
+        </li>
+        <li>
+          <label class="check-row"><input type="checkbox" id="step3"> <span><b>Step 3 — Check the Brightness Curve</b></span></label>
+          <p>Real exploding stars usually get brighter over several nights—not just one blink.</p>
+          <p class="status-pill" id="ndetPill"></p>
+          <a class="btn ghost" id="alerceCurve" target="_blank" rel="noopener">Open Light Curve on ALeRCE</a>
+          <div class="night-toggle" role="group" aria-label="More than 1 bright night?">
+            <span>More than 1 bright night?</span>
+            <button type="button" class="ctrl" data-nights="yes">Yes</button>
+            <button type="button" class="ctrl" data-nights="no">Not yet</button>
+          </div>
+        </li>
+        <li>
+          <label class="check-row"><input type="checkbox" id="step4"> <span><b>Step 4 — Save, Name &amp; Report (Parent Assist Mode)</b></span></label>
+          <p>Save this Case File to your Discovery Wall! If Steps 1–3 passed, ask a grown-up to help send an official report.</p>
+          <button type="button" class="btn" id="copyReport">Copy Ready-to-Submit Report</button>
+          <a class="btn ghost" id="tnsSubmit" href="https://www.wis-tns.org/submit" target="_blank" rel="noopener">Open TNS Reporting Form</a>
+          <p class="small">Requires a free adult/registered TNS account. Only report a clean, genuinely new exploding-star candidate.</p>
+        </li>
+      </ol>
     </form>
   </dialog>
 
@@ -116,8 +162,10 @@
         <span class="rarity"></span>
         <span class="match"></span>
       </div>
+      <p class="discovery-badge" hidden>Potential New Discovery!</p>
       <div class="card-title">
         <h2 class="nickname-display"></h2>
+        <p class="hypothesis"></p>
         <p class="object-type"></p>
         <p class="object-id"></p>
       </div>
@@ -132,6 +180,7 @@
           <span class="stamp-badge" hidden></span>
           <div class="img-fallback" hidden>Picture missing - try the real data link below.</div>
         </div>
+        <p class="legend"><span class="gold">Gold = Brighter</span> · <span class="blue">Blue = Dimmer</span></p>
         <div class="viewer-controls">
           <button type="button" class="ctrl play" aria-pressed="false"></button>
           <button type="button" class="ctrl flip">Flip</button>
@@ -171,6 +220,7 @@
         </dl>
         <a class="explorer" target="_blank" rel="noopener">See the real data on ALeRCE</a>
       </details>
+      <button type="button" class="btn protocol-open">Open Discovery Protocol</button>
       <button type="button" class="btn share">Save / Share Card</button>
     </article>
   </template>

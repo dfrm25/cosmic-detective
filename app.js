@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "./discoveries.json";
+  const DATA_URLS = ["./data/latest-alerts.json", "./discoveries.json"];
   const STORE_KEY = "cosmicDetective.v1";
   const BLINK_MS = 900;
   const SITE_LABEL = "dfrm25.github.io/cosmic-detective";
@@ -27,9 +27,9 @@
   function loadStore() {
     try {
       const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-      return { votes: s.votes || {}, nicknames: s.nicknames || {}, sound: !!s.sound };
+      return { votes: s.votes || {}, nicknames: s.nicknames || {}, sound: !!s.sound, protocol: s.protocol || {}, wall: s.wall || {} };
     } catch {
-      return { votes: {}, nicknames: {}, sound: false };
+      return { votes: {}, nicknames: {}, sound: false, protocol: {}, wall: {} };
     }
   }
   const store = loadStore();
@@ -255,8 +255,13 @@
     match.innerHTML = "";
     const b = document.createElement("b");
     b.textContent = `${item.confidence_pct}%`;
-    match.append(b, document.createTextNode(" computer match"));
+    match.append(document.createTextNode("Robot Certainty "), b);
+    el.querySelector(".hypothesis").textContent = item.class_label || item.object_type;
     el.querySelector(".object-type").textContent = item.object_type;
+    const badge = el.querySelector(".discovery-badge");
+    badge.hidden = !item.is_truly_new_candidate;
+    el.classList.toggle("truly-new", !!item.is_truly_new_candidate);
+    el.querySelector(".protocol-open").classList.toggle("hot", !!item.is_truly_new_candidate);
     el.querySelector(".object-id").textContent = `Object ${item.id}`;
     el.querySelector(".summary").textContent = item.kid_summary;
     const obs = item.observed_at || {};
@@ -358,6 +363,7 @@
     });
 
     el.querySelector(".share").addEventListener("click", (e) => shareCard(c, e.currentTarget));
+    el.querySelector(".protocol-open").addEventListener("click", () => openProtocol(c));
 
     updatePlayBtn(c);
     setFrame(c);
@@ -577,7 +583,7 @@
     ctx.fillText(rtext, W - M - rw + 22, 108);
     ctx.fillStyle = "#eef1ff";
     ctx.font = `700 24px ${font}`;
-    const mt = `${item.confidence_pct}% computer match`;
+    const mt = `${item.confidence_pct}% robot certainty`;
     ctx.fillText(mt, W - M - ctx.measureText(mt).width, 160);
 
     const nick = store.nicknames[item.id];
@@ -742,12 +748,21 @@
     showLoading();
     let json;
     try {
-      const res = await fetch(DATA_URL, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      json = await res.json();
-    } catch (err) {
-      console.warn("discoveries.json not available:", err);
-      showNoData("We couldn't find any telescope pictures (discoveries.json is missing or unreadable).");
+      let lastErr = null;
+    for (const url of DATA_URLS) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        json = await res.json();
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!json) {
+      console.warn("alert snapshot not available:", lastErr);
+      showNoData("We couldn't find any telescope pictures. The latest sky snapshot is missing or unreadable.");
       return;
     }
     if (!json || !Array.isArray(json.items) || json.items.length === 0) {
@@ -755,22 +770,120 @@
       return;
     }
     data = json;
-    const ageH = (Date.now() - new Date(data.updated_at_utc).getTime()) / 3.6e6;
+    const checked = data.last_checked_utc || data.updated_at_utc;
+    const ageH = (Date.now() - new Date(checked).getTime()) / 3.6e6;
+    const hours = Math.max(0, Math.round(ageH));
+    const fresh = hours < 1 ? "less than an hour ago" : `${hours} hour${hours === 1 ? "" : "s"} ago`;
     setScanStatus(
-      `Last telescope scan: ${fmtLocal(data.updated_at_utc)} (${timeAgo(data.updated_at_utc)}) · ${data.items.length} new mysteries`,
+      `Fresh from Chile: ${fresh} · ${data.items.length} mysteries`,
       ageH > 24 ? "stale" : null,
     );
     $("#credit").textContent = `Images: ${data.source_survey} alerts via the ${data.source_broker.split(" (")[0]} broker. Updated ${data.updated_at_human || data.updated_at_utc}.`;
-    if (Array.isArray(data.rarity_rules)) {
-      const r = data.rarity_rules;
-      $("#rarityRules").textContent = r.map((x) => (x.min_confidence_pct > 0 ? `${x.min_confidence_pct}%+ ${x.rarity}` : `otherwise ${x.rarity}`)).join(", ");
-    }
     const main = $("#cards");
     main.textContent = "";
     data.items.forEach((item) => main.append(buildCard(item)));
     renderFilters();
     applyFilter();
     startBlinker();
+    } catch (err) {
+      console.warn("alert snapshot not available:", err);
+      showNoData("We couldn't find any telescope pictures. The latest sky snapshot is missing or unreadable.");
+    }
+  }
+
+  // ---------- Discovery Protocol ----------
+  let protocolCard = null;
+
+  function protocolState(oid) {
+    if (!store.protocol[oid]) store.protocol[oid] = { step1: false, step2: false, step3: false, step4: false, nights: null };
+    return store.protocol[oid];
+  }
+
+  function tnsPillText(item) {
+    if (item.tns_status === "known") return `Already known: ${item.tns_name || "listed on TNS"}`;
+    if (item.tns_status === "no_match") return "No TNS match yet!";
+    return "Needs quick manual check";
+  }
+
+  function reportText(item) {
+    const nick = store.nicknames[item.id];
+    const lines = [
+      "Cosmic Detective case file (practice notes, not an official TNS submission)",
+      `Object ID: ${item.oid || item.id}`,
+      `Suggested kid nickname: ${nick || "(none yet)"}`,
+      `What it might be: ${item.class_label || item.object_type}`,
+      `RA: ${item.ra} (${item.ra_sexagesimal || ""})`,
+      `Dec: ${item.dec} (${item.dec_sexagesimal || ""})`,
+      `Discovery date UTC: ${item.first_seen_utc || (item.observed_at && item.observed_at.utc_iso) || "unknown"}`,
+      `Number of detections: ${item.ndet ?? "unknown"}`,
+      `Magnitude: ${item.mag_latest ?? "unknown"}`,
+      `Robot certainty: ${item.confidence_pct}%`,
+      `TNS status: ${item.tns_status}${item.tns_name ? " · " + item.tns_name : ""}`,
+      `ALeRCE: ${item.alerce_url || item.explorer_url}`,
+      `TNS check: ${item.tns_search_url || ""}`,
+      "Only a grown-up with a TNS account should submit an official report, and only for a clean new transient.",
+    ];
+    return lines.join("\n");
+  }
+
+  function renderProtocol() {
+    if (!protocolCard) return;
+    const item = protocolCard.item;
+    const st = protocolState(item.id);
+    $("#protocolFor").textContent = `${item.class_label || item.object_type} · Object ${item.id}`;
+    $("#step1").checked = !!st.step1;
+    $("#step2").checked = !!st.step2;
+    $("#step3").checked = !!st.step3;
+    $("#step4").checked = !!st.step4;
+    $("#tnsPill").textContent = tnsPillText(item);
+    $("#tnsPill").dataset.status = item.tns_status || "unchecked";
+    $("#ndetPill").textContent = `${item.ndet ?? 0} detection${item.ndet === 1 ? "" : "s"} logged`;
+    $("#tnsCheck").href = item.tns_search_url || "#";
+    $("#alerceCurve").href = item.alerce_url || item.explorer_url;
+    document.querySelectorAll("#protocolDialog [data-nights]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(st.nights === btn.dataset.nights));
+    });
+  }
+
+  function openProtocol(card) {
+    protocolCard = card;
+    renderProtocol();
+    const dlg = $("#protocolDialog");
+    if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.setAttribute("open", "");
+  }
+
+  function markStep(name) {
+    if (!protocolCard) return;
+    const st = protocolState(protocolCard.item.id);
+    st[name] = true;
+    if (name === "step4") {
+      store.wall[protocolCard.item.id] = {
+        saved_at: new Date().toISOString(),
+        nickname: store.nicknames[protocolCard.item.id] || null,
+        class_label: protocolCard.item.class_label || protocolCard.item.object_type,
+      };
+    }
+    saveStore();
+    renderProtocol();
+  }
+
+  function cycleProtocolView() {
+    if (!protocolCard) return;
+    const c = protocolCard;
+    c.state.playing = false;
+    if (c.state.diff) {
+      c.state.diff = false;
+      c.state.showNew = false;
+    } else if (c.state.showNew) {
+      c.state.diff = true;
+    } else {
+      c.state.showNew = true;
+    }
+    c.el.querySelector(".diff").setAttribute("aria-pressed", String(c.state.diff));
+    updatePlayBtn(c);
+    setFrame(c);
+    markStep("step1");
   }
 
   // ---------- Wire up ----------
@@ -797,6 +910,41 @@
     $("#infoOpen2").addEventListener("click", open);
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     $("#exportLog").addEventListener("click", exportLog);
+
+    const protocol = $("#protocolDialog");
+    protocol.addEventListener("click", (e) => { if (e.target === protocol) protocol.close(); });
+    ["step1", "step2", "step3", "step4"].forEach((id) => {
+      $("#" + id).addEventListener("change", (e) => {
+        if (!protocolCard) return;
+        protocolState(protocolCard.item.id)[id] = e.currentTarget.checked;
+        if (id === "step4" && e.currentTarget.checked) markStep("step4");
+        else saveStore();
+      });
+    });
+    $("#protocolBlink").addEventListener("click", cycleProtocolView);
+    $("#tnsCheck").addEventListener("click", () => markStep("step2"));
+    $("#alerceCurve").addEventListener("click", () => markStep("step3"));
+    protocol.querySelectorAll("[data-nights]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!protocolCard) return;
+        const st = protocolState(protocolCard.item.id);
+        st.nights = btn.dataset.nights;
+        if (btn.dataset.nights === "yes") st.step3 = true;
+        saveStore();
+        renderProtocol();
+      });
+    });
+    $("#copyReport").addEventListener("click", async () => {
+      if (!protocolCard) return;
+      const text = reportText(protocolCard.item);
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("Copied!");
+      } catch {
+        toast("Couldn't copy on this device");
+      }
+      markStep("step4");
+    });
   }
 
   initChrome();

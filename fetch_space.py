@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
+import os
 import shutil
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 
 import numpy as np
 import requests
@@ -27,6 +30,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 OUT_JSON = ROOT / "discoveries.json"
+OUT_SNAPSHOT = ROOT / "data" / "latest-alerts.json"
 STAMP_DIR = ROOT / "assets" / "stamps"
 STAMP_URL_PREFIX = "./assets/stamps/"
 
@@ -36,7 +40,14 @@ OBJECTS_URL = f"{API}/object_api/list_objects"
 DETECTIONS_URL = f"{API}/lightcurve_api/detections"
 CLASSIFIERS_URL = f"{API}/classifier_api/classifiers"
 STAMP_URL = f"{API}/stamps_api/stamp"
+# LSST objects are served by the LSST explorer. alerce.online is the ZTF explorer
+# and does not open these numeric Rubin object IDs.
 EXPLORER_URL = "https://lsst.alerce.online/object/{oid}?survey=lsst"
+TNS_SEARCH_API = "https://www.wis-tns.org/api/get/search"
+TNS_SEARCH_PAGE = "https://www.wis-tns.org/search"
+TNS_RADIUS_ARCSEC = 5
+# LSST alert fluxes are in nanojansky. Verified against the ALeRCE LSST explorer.
+AB_ZEROPOINT_NJY = 31.4
 
 SURVEY = "lsst"
 RUBIN_SURVEY_ID = 1
@@ -60,10 +71,17 @@ HTTP_RETRIES = 3
 POLITE_DELAY_S = 0.25
 
 RARITY_RULES = [
-    {"rarity": "Ultra-Rare", "min_confidence_pct": 99},
-    {"rarity": "Rare", "min_confidence_pct": 97},
-    {"rarity": "Common", "min_confidence_pct": 0},
+    {"rarity": "Ultra-Rare", "rule": "Seen on more than one night, looks like an exploding star, and not already listed on the Transient Name Server."},
+    {"rarity": "Rare", "rule": "Looks like an exploding star, and not already listed on the Transient Name Server."},
+    {"rarity": "Common", "rule": "A blinking star, a moving space rock, a galaxy core, or something already reported."},
 ]
+
+CLASS_LABELS = {
+    "SN": "Exploding Star? (Supernova)",
+    "AGN": "Hungry Black Hole?",
+    "VS": "Blinking Star",
+    "asteroid": "Moving Space Rock",
+}
 
 CLASS_INFO = {
     "SN": {
@@ -165,6 +183,10 @@ def list_candidates(classifier: str, class_name: str) -> list[dict]:
         return []
     newest = max(i["lastmjd"] for i in items)
     recent = [i for i in items if newest - i["lastmjd"] <= MAX_AGE_DAYS]
+    # Supernova candidates seen on more than one night are the ones kids can
+    # actually follow up, so they are tried before single-night blinks.
+    if class_name == "SN":
+        return sorted(recent, key=lambda i: (i.get("n_det", 0) >= 2, i["probability"]), reverse=True)
     return sorted(recent, key=lambda i: i["probability"], reverse=True)
 
 
@@ -291,10 +313,114 @@ def render_stamps(new: np.ndarray, old: np.ndarray, diff: np.ndarray, base: Path
     to_png(np.clip(rgb, 0, 255), base.with_name(base.name + "_diff.png"))
 
 
-def rarity_for(pct: int) -> str:
-    for rule in RARITY_RULES:
-        if pct >= rule["min_confidence_pct"]:
-            return rule["rarity"]
+def flux_to_mag(flux) -> float | None:
+    try:
+        value = float(flux)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return round(AB_ZEROPOINT_NJY - 2.5 * math.log10(value), 2)
+
+
+def sexagesimal(deg: float, hours: bool) -> str:
+    sign = "-" if deg < 0 else "+"
+    value = abs(deg) / 15.0 if hours else abs(deg)
+    whole = int(value)
+    minutes_f = (value - whole) * 60
+    minutes = int(minutes_f)
+    seconds = (minutes_f - minutes) * 60
+    if hours:
+        return f"{whole:02d}h {minutes:02d}m {seconds:04.1f}s"
+    return f"{sign}{whole:02d}d {minutes:02d}m {seconds:04.1f}s"
+
+
+def tns_search_url(ra: float, dec: float) -> str:
+    query = urlencode({
+        "ra": f"{ra:.5f}",
+        "decl": f"{dec:.5f}",
+        "radius": str(TNS_RADIUS_ARCSEC),
+        "coords_unit": "arcsec",
+    })
+    return f"{TNS_SEARCH_PAGE}?{query}"
+
+
+def tns_credentials() -> dict | None:
+    key = (os.environ.get("TNS_API_KEY") or "").strip()
+    name = (os.environ.get("TNS_BOT_NAME") or "").strip()
+    bot_id = (os.environ.get("TNS_BOT_ID") or "").strip()
+    if key and name and bot_id:
+        return {"api_key": key, "bot_name": name, "bot_id": bot_id}
+    return None
+
+
+def check_tns(ra: float, dec: float, creds: dict | None) -> dict:
+    """Cone-search TNS when bot credentials exist. Never raises."""
+    result = {
+        "tns_status": "unchecked",
+        "tns_name": None,
+        "tns_search_url": tns_search_url(ra, dec),
+    }
+    if not creds:
+        return result
+    marker = json.dumps({"tns_id": creds["bot_id"], "type": "bot", "name": creds["bot_name"]}, separators=(",", ":"))
+    payload = urlencode({
+        "api_key": creds["api_key"],
+        "data": json.dumps({
+            "ra": f"{ra:.6f}",
+            "dec": f"{dec:.6f}",
+            "radius": str(TNS_RADIUS_ARCSEC),
+            "units": "arcsec",
+        }),
+    }).encode()
+    req = urllib_request(payload, marker)
+    try:
+        with req as resp:
+            body = json.loads(resp.read().decode())
+    except Exception as exc:  # network, HTTP, or bad JSON: leave the manual link
+        log(f"  TNS check skipped: {exc}")
+        return result
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        log("  TNS check skipped: unexpected reply")
+        return result
+    if not rows:
+        result["tns_status"] = "no_match"
+        return result
+    first = rows[0] if isinstance(rows[0], dict) else {}
+    prefix = str(first.get("prefix") or "").strip()
+    name = str(first.get("objname") or "").strip()
+    result["tns_status"] = "known"
+    result["tns_name"] = f"{prefix} {name}".strip() or None
+    return result
+
+
+def urllib_request(payload: bytes, marker: str):
+    import urllib.request
+    req = urllib.request.Request(TNS_SEARCH_API, data=payload, method="POST")
+    req.add_header("User-Agent", f"tns_marker{marker}")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    return urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)
+
+
+def brightness_note(mag: float | None, band: str | None) -> str:
+    if mag is None:
+        return "Brightness was not measured cleanly in this picture."
+    where = f" in {band} light" if band else ""
+    if mag < 19:
+        how = "bright enough for a big telescope to see easily"
+    elif mag < 21:
+        how = "faint, but clear in the telescope picture"
+    else:
+        how = "very faint - only a big telescope can catch it"
+    return f"About magnitude {mag:.1f}{where}: {how}. Smaller magnitude numbers mean brighter."
+
+
+def rarity_for(class_name: str, truly_new: bool, tns_status: str) -> str:
+    if truly_new:
+        return "Ultra-Rare"
+    if class_name == "SN" and tns_status != "known":
+        return "Rare"
     return "Common"
 
 
@@ -313,28 +439,73 @@ def build_item(obj: dict, det: dict, class_name: str) -> dict:
     pct = int(round(100 * float(obj["probability"])))
     observed = mjd_to_utc(float(det["mjd"]))
     band = det.get("band_map", {}).get(str(det.get("band")))
+    band_label = BAND_NAMES.get(band, band) if band else None
     summary = info["summaries"][int(oid[-4:]) % len(info["summaries"])]
+    ra = round(float(det["ra"]), 5)
+    dec = round(float(det["dec"]), 5)
+    mag_latest = flux_to_mag(det.get("psfFlux"))
+    mag_diff = flux_to_mag(det.get("scienceFlux") - det.get("templateFlux")) if det.get("scienceFlux") is not None and det.get("templateFlux") is not None else None
+    first_mjd = float(obj.get("firstmjd") or det["mjd"])
+    last_mjd = float(obj.get("lastmjd") or det["mjd"])
+    ndet = int(obj.get("n_det") or 0)
+    explorer = EXPLORER_URL.format(oid=oid)
     return {
         "id": oid,
+        "oid": oid,
         "candid": str(det["measurement_id"]),
         "object_type": info["object_type"],
+        "class_label": CLASS_LABELS.get(class_name, info["object_type"]),
         "raw_class": class_name,
-        "rarity": rarity_for(pct),
+        "rarity": "Common",
         "confidence_pct": pct,
-        "ra": round(float(det["ra"]), 5),
-        "dec": round(float(det["dec"]), 5),
+        "probability": round(float(obj["probability"]), 4),
+        "ra": ra,
+        "dec": dec,
+        "ra_sexagesimal": sexagesimal(ra, True),
+        "dec_sexagesimal": sexagesimal(dec, False),
+        "ndet": ndet,
+        "mag_latest": mag_latest,
+        "mag_diff": mag_diff,
+        "brightness_note": brightness_note(mag_latest, band_label),
+        "first_mjd": round(first_mjd, 5),
+        "last_mjd": round(last_mjd, 5),
+        "first_seen_utc": mjd_to_utc(first_mjd).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "last_seen_utc": mjd_to_utc(last_mjd).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "observed_at": {
             "utc_iso": observed.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "human": human_utc(observed),
             "mjd": round(float(det["mjd"]), 5),
         },
-        "filter_band": BAND_NAMES.get(band, band) if band else None,
+        "filter_band": band_label,
         "kid_summary": summary,
         "img_new": f"{STAMP_URL_PREFIX}{oid}_new.png",
         "img_old": f"{STAMP_URL_PREFIX}{oid}_old.png",
         "img_diff": f"{STAMP_URL_PREFIX}{oid}_diff.png",
-        "explorer_url": EXPLORER_URL.format(oid=oid),
+        "explorer_url": explorer,
+        "alerce_url": explorer,
+        "tns_status": "unchecked",
+        "tns_name": None,
+        "tns_search_url": tns_search_url(ra, dec),
+        "is_truly_new_candidate": False,
     }
+
+
+def enrich_with_tns(items: list[dict]) -> None:
+    creds = tns_credentials()
+    if creds:
+        log("TNS bot credentials found; cone-searching each candidate.")
+    else:
+        log("TNS credentials not set; leaving candidates unchecked with a manual search link.")
+    for item in items:
+        tns = check_tns(item["ra"], item["dec"], creds)
+        item.update(tns)
+        transient = item["raw_class"] == "SN"
+        item["is_truly_new_candidate"] = bool(
+            item["ndet"] >= 2 and transient and item["tns_status"] != "known"
+        )
+        item["rarity"] = rarity_for(item["raw_class"], item["is_truly_new_candidate"], item["tns_status"])
+        if creds:
+            time.sleep(1.0)
 
 
 def try_candidate(obj: dict, class_name: str, staging: Path) -> dict | None:
@@ -347,7 +518,10 @@ def try_candidate(obj: dict, class_name: str, staging: Path) -> dict | None:
         mid = str(det["measurement_id"])
         arrays = {k: fetch_stamp(oid, mid, v) for k, v in STAMP_TYPES.items()}
         render_stamps(arrays["new"], arrays["old"], arrays["diff"], staging / oid)
-        return build_item(obj, det, class_name)
+        item = build_item(obj, det, class_name)
+        if item["ndet"] < 1:
+            item["ndet"] = 1
+        return item
     except (UpstreamError, ValueError, KeyError, OSError) as exc:
         log(f"  skip {oid}: {exc}")
         for p in staging.glob(f"{oid}_*.png"):
@@ -391,6 +565,7 @@ def collect(staging: Path) -> tuple[list[dict], dict]:
         take(class_name, want)
     take("SN", TARGET_TOTAL - len(items))
 
+    enrich_with_tns(items)
     meta = {"classifier_name": classifier, "classifier_version": version}
     return items, meta
 
@@ -398,6 +573,11 @@ def collect(staging: Path) -> tuple[list[dict], dict]:
 def existing_dataset_ok() -> bool:
     try:
         data = json.loads(OUT_JSON.read_text())
+        return bool(data.get("items"))
+    except (OSError, ValueError):
+        pass
+    try:
+        data = json.loads(OUT_SNAPSHOT.read_text())
         return bool(data.get("items"))
     except (OSError, ValueError):
         return False
@@ -414,10 +594,12 @@ def publish(items: list[dict], meta: dict, staging: Path) -> None:
 
     now = datetime.now(timezone.utc)
     rarity_order = {"Ultra-Rare": 0, "Rare": 1, "Common": 2}
-    items.sort(key=lambda i: (rarity_order[i["rarity"]], -i["confidence_pct"]))
+    items.sort(key=lambda i: (rarity_order[i["rarity"]], -i["ndet"], -i["confidence_pct"]))
+    checked = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     doc = {
-        "schema_version": 1,
-        "updated_at_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "schema_version": 2,
+        "updated_at_utc": checked,
+        "last_checked_utc": checked,
         "updated_at_human": human_utc(now),
         "source_broker": SOURCE_BROKER,
         "source_broker_url": "https://alerce.online/",
@@ -427,14 +609,21 @@ def publish(items: list[dict], meta: dict, staging: Path) -> None:
         "selection": {
             "min_confidence_pct": int(MIN_PROBABILITY * 100),
             "max_age_days": MAX_AGE_DAYS,
+            "tns_radius_arcsec": TNS_RADIUS_ARCSEC,
+            "tns_checked": bool(tns_credentials()),
             "note": "Automated candidate alerts from a machine-learning stamp classifier. Not confirmed discoveries.",
         },
         "rarity_rules": RARITY_RULES,
         "items": items,
     }
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     tmp = OUT_JSON.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+    tmp.write_text(text)
     tmp.replace(OUT_JSON)
+    OUT_SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+    snap_tmp = OUT_SNAPSHOT.with_suffix(".json.tmp")
+    snap_tmp.write_text(text)
+    snap_tmp.replace(OUT_SNAPSHOT)
 
 
 def main() -> int:

@@ -31,6 +31,10 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Fetch latest telescope alerts
+        env:
+          TNS_API_KEY: ${{ secrets.TNS_API_KEY }}
+          TNS_BOT_NAME: ${{ secrets.TNS_BOT_NAME }}
+          TNS_BOT_ID: ${{ secrets.TNS_BOT_ID }}
         run: python fetch_space.py
 
       - name: Commit and push if anything changed
@@ -39,7 +43,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add discoveries.json assets/stamps
+          git add discoveries.json data assets/stamps
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0

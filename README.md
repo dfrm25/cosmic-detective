@@ -30,7 +30,15 @@ The repository already includes a scan if `discoveries.json` is present. To refr
 3. Open **Update discoveries**.
 4. Click **Run workflow**.
 
-The scan usually finishes in about a minute and commits new pictures only when something changed. If ALeRCE is unreachable, the action keeps the last good `discoveries.json` instead of wiping the site.
+The scan usually finishes in about a minute and commits new pictures only when something changed. If ALeRCE is unreachable, the action keeps the last good `discoveries.json` and `data/latest-alerts.json` instead of wiping the site.
+
+Optional: to let the scan check the Transient Name Server automatically, add repository secrets **Settings → Secrets and variables → Actions**:
+
+- `TNS_API_KEY`
+- `TNS_BOT_NAME`
+- `TNS_BOT_ID`
+
+These come from a free TNS bot account. If they are missing, the scan still succeeds and each card gets a manual TNS search link.
 
 Also check **Settings → Actions → General → Workflow permissions** and allow **Read and write permissions**, so the scheduled job can commit the updated pictures.
 
